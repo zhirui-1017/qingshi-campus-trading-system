@@ -9,11 +9,14 @@ import com.qingshi.auth.exception.UnauthorizedException;
 import com.qingshi.common.BusinessException;
 import com.qingshi.item.entity.Item;
 import com.qingshi.item.mapper.ItemMapper;
+import com.qingshi.review.dto.ReviewSummaryDTO;
+import com.qingshi.review.service.ReviewService;
 import com.qingshi.user.dto.ConversationDTO;
 import com.qingshi.user.dto.ConversationItemDTO;
 import com.qingshi.user.dto.ConversationPeerDTO;
 import com.qingshi.user.dto.ConversationUnreadDTO;
 import com.qingshi.user.dto.CreateConversationRequest;
+import com.qingshi.user.domain.CreditLevel;
 import com.qingshi.user.entity.Conversation;
 import com.qingshi.user.entity.User;
 import com.qingshi.user.mapper.ConversationMapper;
@@ -24,6 +27,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -41,6 +45,7 @@ public class ConversationService {
     private final ItemMapper itemMapper;
     private final UserMapper userMapper;
     private final ObjectMapper objectMapper;
+    private final ReviewService reviewService;
 
     @Transactional
     public ConversationDTO getOrCreate(User currentUser, CreateConversationRequest request) {
@@ -80,7 +85,11 @@ public class ConversationService {
         if (seller != null) {
             users.put(seller.getId(), seller);
         }
-        return toDto(conversation, items, users, Map.of(), currentUser.getId());
+        Map<Long, ReviewSummaryDTO> reviewSummaries = seller == null
+                ? Map.of()
+                : Map.of(seller.getId(), reviewService.getReviewSummary(seller.getId()));
+        return toDto(
+                conversation, items, users, reviewSummaries, Map.of(), currentUser.getId());
     }
 
     public List<ConversationDTO> listMine(User currentUser) {
@@ -113,10 +122,12 @@ public class ConversationService {
                 .collect(Collectors.toMap(Item::getId, Function.identity(), (left, right) -> left));
         Map<Long, User> users = userMapper.selectBatchIds(peerIds).stream()
                 .collect(Collectors.toMap(User::getId, Function.identity(), (left, right) -> left));
+        Map<Long, ReviewSummaryDTO> reviewSummaries = reviewService.getReviewSummaries(peerIds);
         Map<Long, Long> unreadCounts = loadUnreadCounts(userId, conversationIds);
 
         return conversations.stream()
-                .map(conversation -> toDto(conversation, items, users, unreadCounts, userId))
+                .map(conversation -> toDto(
+                        conversation, items, users, reviewSummaries, unreadCounts, userId))
                 .toList();
     }
 
@@ -144,6 +155,7 @@ public class ConversationService {
             Conversation conversation,
             Map<Long, Item> items,
             Map<Long, User> users,
+            Map<Long, ReviewSummaryDTO> reviewSummaries,
             Map<Long, Long> unreadCounts,
             Long currentUserId) {
         ConversationDTO dto = new ConversationDTO();
@@ -156,9 +168,11 @@ public class ConversationService {
         dto.setCreateTime(conversation.getCreateTime());
         dto.setUnreadCount(unreadCounts.getOrDefault(conversation.getId(), 0L));
         dto.setItem(toItemDto(conversation.getItemId(), items.get(conversation.getItemId())));
+        Long currentPeerId = peerId(conversation, currentUserId);
         dto.setPeer(toPeerDto(
-                peerId(conversation, currentUserId),
-                users.get(peerId(conversation, currentUserId))));
+                currentPeerId,
+                users.get(currentPeerId),
+                reviewSummaries.get(currentPeerId)));
         return dto;
     }
 
@@ -181,7 +195,10 @@ public class ConversationService {
         return dto;
     }
 
-    private ConversationPeerDTO toPeerDto(Long peerId, User peer) {
+    private ConversationPeerDTO toPeerDto(
+            Long peerId,
+            User peer,
+            ReviewSummaryDTO reviewSummary) {
         ConversationPeerDTO dto = new ConversationPeerDTO();
         dto.setId(peerId);
         if (peer == null) {
@@ -192,6 +209,13 @@ public class ConversationService {
         dto.setCreditScore(peer.getCreditScore());
         dto.setAuthStatus(peer.getAuthStatus());
         dto.setCertified(AuthStatus.VERIFIED.equals(peer.getAuthStatus()));
+        CreditLevel creditLevel = CreditLevel.fromScore(peer.getCreditScore());
+        dto.setCreditLevel(creditLevel.name());
+        dto.setCreditLevelLabel(creditLevel.getLabel());
+        dto.setAverageRating(reviewSummary == null
+                ? BigDecimal.ZERO.setScale(2)
+                : reviewSummary.getAverageRating());
+        dto.setReviewCount(reviewSummary == null ? 0L : reviewSummary.getReviewCount());
         return dto;
     }
 

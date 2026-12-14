@@ -4,14 +4,20 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.qingshi.auth.exception.AuthForbiddenException;
 import com.qingshi.auth.exception.UnauthorizedException;
 import com.qingshi.auth.service.InputSafetyService;
+import com.qingshi.auth.service.WechatService;
 import com.qingshi.common.BusinessException;
+import com.qingshi.user.dto.ConversationUnreadDTO;
 import com.qingshi.user.dto.MessageDTO;
+import com.qingshi.user.dto.MessageReminderDTO;
+import com.qingshi.user.dto.ReminderPreferenceDTO;
+import com.qingshi.user.dto.ReminderPreferenceRequest;
 import com.qingshi.user.dto.SendMessageRequest;
 import com.qingshi.user.entity.Conversation;
 import com.qingshi.user.entity.Message;
 import com.qingshi.user.entity.User;
 import com.qingshi.user.mapper.ConversationMapper;
 import com.qingshi.user.mapper.MessageMapper;
+import com.qingshi.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,7 +52,9 @@ public class MessageService {
 
     private final MessageMapper messageMapper;
     private final ConversationMapper conversationMapper;
+    private final UserMapper userMapper;
     private final InputSafetyService inputSafetyService;
+    private final WechatService wechatService;
 
     @Transactional
     public MessageDTO send(User currentUser, SendMessageRequest request) {
@@ -95,6 +103,13 @@ public class MessageService {
         conversationUpdate.setLastMessageTime(now);
         conversationMapper.updateById(conversationUpdate);
 
+        User receiver = userMapper.selectById(message.getReceiverId());
+        if (receiver != null && isReminderEnabled(receiver)) {
+            String preview = MSG_TYPE_IMAGE.equals(msgType) ? "[图片]" : storedContent;
+            wechatService.sendSubscribeMessage(
+                    receiver.getOpenid(), "青拾校园闲置交易", preview);
+        }
+
         return toDto(message);
     }
 
@@ -130,6 +145,41 @@ public class MessageService {
         return messages.stream()
                 .map(this::toDto)
                 .toList();
+    }
+
+    public MessageReminderDTO getUnreadSummary(User currentUser) {
+        requireAuthenticated(currentUser);
+        List<ConversationUnreadDTO> conversations =
+                messageMapper.countUnreadByReceiver(currentUser.getId());
+        if (conversations == null) {
+            conversations = List.of();
+        }
+        long totalUnread = conversations.stream()
+                .map(ConversationUnreadDTO::getUnreadCount)
+                .filter(Objects::nonNull)
+                .mapToLong(Long::longValue)
+                .sum();
+
+        MessageReminderDTO dto = new MessageReminderDTO();
+        dto.setTotalUnread(totalUnread);
+        dto.setReminderEnabled(isReminderEnabled(currentUser));
+        dto.setConversations(conversations);
+        return dto;
+    }
+
+    public ReminderPreferenceDTO updateReminderPreference(
+            User currentUser,
+            ReminderPreferenceRequest request) {
+        requireAuthenticated(currentUser);
+        if (request == null || request.getEnabled() == null) {
+            throw new BusinessException(400, "提醒开关不能为空");
+        }
+        User update = new User();
+        update.setId(currentUser.getId());
+        update.setMessageReminderEnabled(request.getEnabled());
+        userMapper.updateById(update);
+        currentUser.setMessageReminderEnabled(request.getEnabled());
+        return new ReminderPreferenceDTO(request.getEnabled());
     }
 
     private Conversation requireConversation(Long conversationId) {
@@ -222,6 +272,10 @@ public class MessageService {
             return null;
         }
         return value.trim();
+    }
+
+    private boolean isReminderEnabled(User user) {
+        return user == null || !Boolean.FALSE.equals(user.getMessageReminderEnabled());
     }
 
     private void requireAuthenticated(User currentUser) {

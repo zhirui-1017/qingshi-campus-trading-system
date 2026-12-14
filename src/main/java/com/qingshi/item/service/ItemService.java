@@ -25,6 +25,7 @@ import com.qingshi.item.entity.ItemStatus;
 import com.qingshi.item.mapper.CampusMapper;
 import com.qingshi.item.mapper.CategoryMapper;
 import com.qingshi.item.mapper.ItemMapper;
+import com.qingshi.user.domain.CreditLevel;
 import com.qingshi.user.entity.User;
 import com.qingshi.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -364,6 +365,9 @@ public class ItemService {
             dto.setSellerAuthStatus(seller.getAuthStatus());
             dto.setSellerCertified(AuthStatus.VERIFIED.equals(seller.getAuthStatus()));
             dto.setSellerCreditScore(seller.getCreditScore());
+            CreditLevel creditLevel = CreditLevel.fromScore(seller.getCreditScore());
+            dto.setSellerCreditLevel(creditLevel.name());
+            dto.setSellerCreditLevelLabel(creditLevel.getLabel());
         }
 
         Long currentCampusId = currentUser == null ? null : currentUser.getCampusId();

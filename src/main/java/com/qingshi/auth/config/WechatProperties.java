@@ -13,4 +13,11 @@ public class WechatProperties {
     private String secret;
     private boolean mock;
     private String jscode2sessionUrl;
+    private String accessTokenUrl;
+    private String subscribeMessageUrl;
+    private String subscribeMessageTemplateId;
+    private String subscribeMessagePage;
+    private String subscribeConversationField = "thing1";
+    private String subscribeContentField = "thing2";
+    private String subscribeTimeField = "time3";
 }

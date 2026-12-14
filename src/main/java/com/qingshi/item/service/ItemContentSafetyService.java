@@ -40,4 +40,8 @@ public class ItemContentSafetyService {
             }
         }
     }
+
+    public void assertUserGeneratedText(String value, String fieldName) {
+        assertProductText(value, fieldName);
+    }
 }

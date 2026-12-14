@@ -40,4 +40,14 @@ public interface MessageMapper extends BaseMapper<Message> {
     List<ConversationUnreadDTO> countUnreadByConversationIds(
             @Param("userId") Long userId,
             @Param("conversationIds") List<Long> conversationIds);
+
+    @Select("""
+            SELECT conversation_id AS conversationId, COUNT(*) AS unreadCount
+            FROM message
+            WHERE receiver_id = #{userId}
+              AND is_read = 0
+            GROUP BY conversation_id
+            ORDER BY unreadCount DESC, conversation_id DESC
+            """)
+    List<ConversationUnreadDTO> countUnreadByReceiver(@Param("userId") Long userId);
 }

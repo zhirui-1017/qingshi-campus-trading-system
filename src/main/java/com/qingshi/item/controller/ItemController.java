@@ -14,6 +14,8 @@ import com.qingshi.item.service.ItemImageStorageService;
 import com.qingshi.item.service.ItemPublishConfigService;
 import com.qingshi.item.service.ItemService;
 import com.qingshi.item.service.SearchHistoryService;
+import com.qingshi.review.dto.ReviewSummaryDTO;
+import com.qingshi.review.service.ReviewService;
 import com.qingshi.user.entity.User;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -43,6 +45,7 @@ public class ItemController {
     private final ItemPublishConfigService itemPublishConfigService;
     private final ItemImageStorageService itemImageStorageService;
     private final SearchHistoryService searchHistoryService;
+    private final ReviewService reviewService;
 
     @GetMapping("/config")
     public Result<ItemPublishConfigDTO> publishConfig() {
@@ -126,6 +129,12 @@ public class ItemController {
     @GetMapping("/{id}")
     public Result<ItemDetailDTO> getDetail(HttpServletRequest request, @PathVariable Long id) {
         User currentUser = authService.optionalCurrentUser(request);
-        return Result.success(itemService.getDetail(currentUser, id));
+        ItemDetailDTO detail = itemService.getDetail(currentUser, id);
+        if (detail.getSellerId() != null) {
+            ReviewSummaryDTO summary = reviewService.getReviewSummary(detail.getSellerId());
+            detail.setSellerAverageRating(summary.getAverageRating());
+            detail.setSellerReviewCount(summary.getReviewCount());
+        }
+        return Result.success(detail);
     }
 }

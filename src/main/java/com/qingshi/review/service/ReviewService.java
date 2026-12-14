@@ -7,15 +7,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.qingshi.auth.domain.AuthStatus;
 import com.qingshi.auth.exception.AuthForbiddenException;
 import com.qingshi.auth.exception.UnauthorizedException;
-import com.qingshi.auth.service.InputSafetyService;
 import com.qingshi.common.BusinessException;
+import com.qingshi.item.service.ItemContentSafetyService;
 import com.qingshi.order.entity.TradeOrder;
 import com.qingshi.order.mapper.TradeOrderMapper;
 import com.qingshi.review.dto.ReviewCreateRequest;
 import com.qingshi.review.dto.ReviewDTO;
+import com.qingshi.review.dto.ReviewSummaryDTO;
 import com.qingshi.review.dto.UserCreditDTO;
 import com.qingshi.review.entity.Review;
 import com.qingshi.review.mapper.ReviewMapper;
+import com.qingshi.user.domain.CreditLevel;
 import com.qingshi.user.entity.User;
 import com.qingshi.user.mapper.UserMapper;
 import com.qingshi.user.service.CreditService;
@@ -28,6 +30,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +57,7 @@ public class ReviewService {
     private final UserMapper userMapper;
     private final CreditService creditService;
     private final ObjectMapper objectMapper;
-    private final InputSafetyService inputSafetyService;
+    private final ItemContentSafetyService contentSafetyService;
 
     @Transactional
     public ReviewDTO create(User currentUser, ReviewCreateRequest request) {
@@ -110,14 +113,7 @@ public class ReviewService {
             throw new BusinessException(404, "用户不存在");
         }
         int normalizedLimit = normalizeLimit(limit);
-        Long reviewCount = reviewMapper.selectCount(new LambdaQueryWrapper<Review>()
-                .eq(Review::getRevieweeId, userId)
-                .eq(Review::getDisplayStatus, DISPLAY_VISIBLE));
-        BigDecimal averageRating = reviewMapper.averageVisibleRating(userId);
-        if (averageRating == null) {
-            averageRating = BigDecimal.ZERO;
-        }
-        averageRating = averageRating.setScale(2, RoundingMode.HALF_UP);
+        ReviewSummaryDTO summary = getReviewSummary(userId);
 
         List<Review> reviews = reviewMapper.selectList(new LambdaQueryWrapper<Review>()
                 .eq(Review::getRevieweeId, userId)
@@ -144,12 +140,45 @@ public class ReviewService {
         dto.setCreditScore(user.getCreditScore());
         dto.setAuthStatus(user.getAuthStatus());
         dto.setCertified(AuthStatus.VERIFIED.equals(user.getAuthStatus()));
-        dto.setAverageRating(averageRating);
-        dto.setReviewCount(reviewCount == null ? 0L : reviewCount);
+        CreditLevel creditLevel = CreditLevel.fromScore(user.getCreditScore());
+        dto.setCreditLevel(creditLevel.name());
+        dto.setCreditLevelLabel(creditLevel.getLabel());
+        dto.setAverageRating(summary.getAverageRating());
+        dto.setReviewCount(summary.getReviewCount());
         dto.setRecentReviews(reviews.stream()
                 .map(review -> toDto(review, reviewers))
                 .toList());
         return dto;
+    }
+
+    public ReviewSummaryDTO getReviewSummary(Long userId) {
+        if (userId == null) {
+            return emptySummary(null);
+        }
+        return getReviewSummaries(List.of(userId))
+                .getOrDefault(userId, emptySummary(userId));
+    }
+
+    public Map<Long, ReviewSummaryDTO> getReviewSummaries(List<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return Map.of();
+        }
+        List<Long> distinctIds = userIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (distinctIds.isEmpty()) {
+            return Map.of();
+        }
+        List<ReviewSummaryDTO> rows = reviewMapper.selectVisibleSummaries(distinctIds);
+        Map<Long, ReviewSummaryDTO> summaries = new LinkedHashMap<>();
+        if (rows != null) {
+            for (ReviewSummaryDTO row : rows) {
+                normalizeSummary(row);
+                summaries.put(row.getUserId(), row);
+            }
+        }
+        return summaries;
     }
 
     private void validateReviewable(TradeOrder order) {
@@ -200,7 +229,7 @@ public class ReviewService {
             if (normalized.length() > MAX_TAG_LENGTH) {
                 throw new BusinessException(400, "单个评价标签不能超过 " + MAX_TAG_LENGTH + " 个字符");
             }
-            inputSafetyService.assertSafeText(normalized, "评价标签");
+            contentSafetyService.assertUserGeneratedText(normalized, "评价标签");
             unique.add(normalized);
         }
         return new ArrayList<>(unique);
@@ -214,8 +243,24 @@ public class ReviewService {
         if (normalized.length() > MAX_CONTENT_LENGTH) {
             throw new BusinessException(400, "评价内容不能超过 " + MAX_CONTENT_LENGTH + " 个字符");
         }
-        inputSafetyService.assertSafeText(normalized, "评价内容");
+        contentSafetyService.assertUserGeneratedText(normalized, "评价内容");
         return normalized;
+    }
+
+    private void normalizeSummary(ReviewSummaryDTO summary) {
+        BigDecimal average = summary.getAverageRating() == null
+                ? BigDecimal.ZERO
+                : summary.getAverageRating();
+        summary.setAverageRating(average.setScale(2, RoundingMode.HALF_UP));
+        summary.setReviewCount(summary.getReviewCount() == null ? 0L : summary.getReviewCount());
+    }
+
+    private ReviewSummaryDTO emptySummary(Long userId) {
+        ReviewSummaryDTO summary = new ReviewSummaryDTO();
+        summary.setUserId(userId);
+        summary.setAverageRating(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+        summary.setReviewCount(0L);
+        return summary;
     }
 
     private int normalizeLimit(Integer limit) {

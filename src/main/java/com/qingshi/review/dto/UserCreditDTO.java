@@ -14,6 +14,8 @@ public class UserCreditDTO {
     private Integer creditScore;
     private String authStatus;
     private Boolean certified;
+    private String creditLevel;
+    private String creditLevelLabel;
     private BigDecimal averageRating;
     private Long reviewCount;
     private List<ReviewDTO> recentReviews;

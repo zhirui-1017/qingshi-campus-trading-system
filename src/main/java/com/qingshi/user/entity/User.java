@@ -30,6 +30,7 @@ public class User {
     @TableField("certification_status")
     private String authStatus;
     private Integer creditScore;
+    private Boolean messageReminderEnabled;
     private String role;
     private String status;
     private LocalDateTime createdAt;

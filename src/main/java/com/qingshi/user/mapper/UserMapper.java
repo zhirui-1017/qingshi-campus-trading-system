@@ -12,7 +12,8 @@ public interface UserMapper extends BaseMapper<User> {
     @Select("""
             SELECT id, openid, student_no, real_name, campus_email, nickname, avatar_url,
                    phone, password, grade, department, campus_id, delivery_location, bio,
-                   certification_status AS authStatus, credit_score, role, status,
+                   certification_status AS authStatus, credit_score, message_reminder_enabled,
+                   role, status,
                    created_at, updated_at
             FROM `user`
             WHERE id = #{id}

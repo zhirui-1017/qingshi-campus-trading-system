@@ -2,6 +2,8 @@ package com.qingshi.user.dto;
 
 import lombok.Data;
 
+import java.math.BigDecimal;
+
 @Data
 public class ConversationPeerDTO {
 
@@ -11,4 +13,8 @@ public class ConversationPeerDTO {
     private Integer creditScore;
     private String authStatus;
     private Boolean certified;
+    private String creditLevel;
+    private String creditLevelLabel;
+    private BigDecimal averageRating;
+    private Long reviewCount;
 }
