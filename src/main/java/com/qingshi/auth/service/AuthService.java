@@ -259,7 +259,12 @@ public class AuthService {
         updateUser.setRealName(apply.getRealName());
         updateUser.setAuthStatus(AuthStatus.VERIFIED);
         userMapper.updateById(updateUser);
-        creditService.grantCertificationBonus(applicant.getId(), null);
+        creditService.addScore(
+                applicant.getId(),
+                10,
+                CreditService.REASON_CAMPUS_VERIFIED,
+                applyId
+        );
 
         authAuditService.record(currentUser, "APPROVE", applyId,
                 "通过用户 " + applicant.getId() + " 的校园认证申请", request);

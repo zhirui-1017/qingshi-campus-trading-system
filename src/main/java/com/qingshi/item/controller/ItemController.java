@@ -9,6 +9,7 @@ import com.qingshi.item.dto.ItemDetailDTO;
 import com.qingshi.item.dto.ItemImageUploadDTO;
 import com.qingshi.item.dto.ItemPublishConfigDTO;
 import com.qingshi.item.dto.ItemSearchRequest;
+import com.qingshi.item.dto.SearchHistoryRequest;
 import com.qingshi.item.dto.UpdateItemRequest;
 import com.qingshi.item.service.ItemImageStorageService;
 import com.qingshi.item.service.ItemPublishConfigService;
@@ -113,13 +114,22 @@ public class ItemController {
         return Result.success(itemService.search(currentUser, searchRequest));
     }
 
-    @GetMapping("/search/history")
+    @GetMapping({"/search-history", "/search/history"})
     public Result<List<String>> searchHistory(HttpServletRequest request) {
         User currentUser = authService.currentUser(request);
         return Result.success(searchHistoryService.list(currentUser));
     }
 
-    @DeleteMapping("/search/history")
+    @PostMapping("/search-history")
+    public Result<List<String>> recordSearchHistory(
+            HttpServletRequest request,
+            @Valid @RequestBody SearchHistoryRequest searchHistoryRequest) {
+        User currentUser = authService.currentUser(request);
+        searchHistoryService.record(currentUser, searchHistoryRequest.getKeyword());
+        return Result.success(searchHistoryService.list(currentUser));
+    }
+
+    @DeleteMapping({"/search-history", "/search/history"})
     public Result<Void> clearSearchHistory(HttpServletRequest request) {
         User currentUser = authService.currentUser(request);
         searchHistoryService.clear(currentUser);

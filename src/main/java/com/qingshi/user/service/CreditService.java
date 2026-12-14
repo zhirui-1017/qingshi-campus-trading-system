@@ -20,7 +20,8 @@ public class CreditService {
     public static final int MIN_SCORE = 0;
     public static final int MAX_SCORE = 200;
     public static final int INITIAL_SCORE = 100;
-    public static final String REASON_CERTIFICATION_BONUS = "CERTIFICATION_BONUS";
+    public static final String REASON_CAMPUS_VERIFIED = "CAMPUS_VERIFIED";
+    public static final String REASON_CERTIFICATION_BONUS = REASON_CAMPUS_VERIFIED;
     public static final String REASON_REVIEW_4_5 = "REVIEW_RATING_4_5";
     public static final String REASON_REVIEW_3 = "REVIEW_RATING_3";
     public static final String REASON_REVIEW_1_2 = "REVIEW_RATING_1_2";
@@ -34,13 +35,28 @@ public class CreditService {
         if (!AuthStatus.VERIFIED.equals(user.getAuthStatus())) {
             return 0;
         }
+        return applyIdempotentScore(user, 10, REASON_CAMPUS_VERIFIED, refId);
+    }
+
+    @Transactional
+    public int addScore(Long userId, int delta, String reason, Long refId) {
+        String normalizedReason = normalizeReason(reason);
+        User user = lockUser(userId);
+        return applyIdempotentScore(user, delta, normalizedReason, refId);
+    }
+
+    private int applyIdempotentScore(User user, int delta, String reason, Long refId) {
+        if (refId == null) {
+            return applyScore(user, delta, reason, null);
+        }
         Long existing = creditLogMapper.selectCount(new LambdaQueryWrapper<CreditLog>()
-                .eq(CreditLog::getUserId, userId)
-                .eq(CreditLog::getReason, REASON_CERTIFICATION_BONUS));
+                .eq(CreditLog::getUserId, user.getId())
+                .eq(CreditLog::getReason, reason)
+                .eq(CreditLog::getRefId, refId));
         if (existing != null && existing > 0) {
             return 0;
         }
-        return applyScore(user, 10, REASON_CERTIFICATION_BONUS, refId);
+        return applyScore(user, delta, reason, refId);
     }
 
     @Transactional
@@ -65,10 +81,14 @@ public class CreditService {
 
     @Transactional
     public int changeScore(Long userId, int delta, String reason, Long refId) {
+        return applyScore(lockUser(userId), delta, normalizeReason(reason), refId);
+    }
+
+    private String normalizeReason(String reason) {
         if (reason == null || reason.isBlank() || reason.length() > 255) {
             throw new BusinessException(400, "信用变更原因不能为空且不能超过 255 个字符");
         }
-        return applyScore(lockUser(userId), delta, reason.trim(), refId);
+        return reason.trim();
     }
 
     private int applyScore(User user, int delta, String reason, Long refId) {

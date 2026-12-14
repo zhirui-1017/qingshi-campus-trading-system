@@ -35,7 +35,7 @@
 
 信用规则：
 
-- 校园认证通过：`+10`，`reason=CERTIFICATION_BONUS`，通过 `credit_log` 判断是否已发放。
+- 校园认证通过：`+10`，`reason=CAMPUS_VERIFIED`、`ref_id=认证申请 ID`，通过 `credit_log` 判断同一申请是否已发放。
 - 4-5 星：`+2`，`reason=REVIEW_RATING_4_5`。
 - 3 星：`0`，`reason=REVIEW_RATING_3`，仍写一条 delta 为 0 的审计日志。
 - 1-2 星：`-5`，`reason=REVIEW_RATING_1_2`。

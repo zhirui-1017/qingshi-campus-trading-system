@@ -1,6 +1,7 @@
 package com.qingshi.auth.service;
 
 import com.qingshi.auth.config.SmsProperties;
+import com.qingshi.auth.domain.SmsPurpose;
 import com.qingshi.auth.dto.SmsCodeResponse;
 import com.qingshi.common.BusinessException;
 import lombok.RequiredArgsConstructor;
@@ -56,6 +57,9 @@ public class SmsService {
     }
 
     private String codeKey(String phone, String purpose) {
+        if (SmsPurpose.LOGIN.equals(purpose)) {
+            return CODE_KEY_PREFIX + phone;
+        }
         return CODE_KEY_PREFIX + purpose + ":" + phoneHash(phone);
     }
 
