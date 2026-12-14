@@ -16,11 +16,13 @@ public class CreditLogDTO {
     private Long userId;
 
     @NotNull
-    private Integer changeValue;
+    private Integer delta;
 
     @NotBlank
     @Size(max = 255)
     private String reason;
 
-    private LocalDateTime createdAt;
+    private Long refId;
+
+    private LocalDateTime createTime;
 }

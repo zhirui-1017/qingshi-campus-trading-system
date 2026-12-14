@@ -14,7 +14,8 @@ public class CreditLog {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long userId;
-    private Integer changeValue;
+    private Integer delta;
     private String reason;
-    private LocalDateTime createdAt;
+    private Long refId;
+    private LocalDateTime createTime;
 }

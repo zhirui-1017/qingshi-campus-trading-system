@@ -20,6 +20,5 @@ public class Review {
     private String tags;
     private String content;
     private String displayStatus;
-    private String appealContent;
     private LocalDateTime createdAt;
 }

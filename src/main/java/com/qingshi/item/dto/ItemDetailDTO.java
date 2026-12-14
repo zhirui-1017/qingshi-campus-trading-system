@@ -9,5 +9,6 @@ public class ItemDetailDTO extends ItemDTO {
 
     private String sellerNickname;
     private String sellerAuthStatus;
+    private Boolean sellerCertified;
     private Integer sellerCreditScore;
 }

@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS `user` (
     UNIQUE KEY `uk_user_campus_email` (`campus_email`),
     UNIQUE KEY `uk_user_phone` (`phone`),
     KEY `idx_user_campus_status` (`campus_id`, `status`),
-    CONSTRAINT `chk_user_credit_score` CHECK (`credit_score` BETWEEN 0 AND 1000)
+    CONSTRAINT `chk_user_credit_score` CHECK (`credit_score` BETWEEN 0 AND 200)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `auth_apply` (
@@ -153,6 +153,21 @@ CREATE TABLE IF NOT EXISTS `trade_order` (
     CONSTRAINT `chk_trade_order_parties` CHECK (`buyer_id` <> `seller_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS `conversation` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `item_id` BIGINT UNSIGNED NOT NULL,
+    `buyer_id` BIGINT UNSIGNED NOT NULL,
+    `seller_id` BIGINT UNSIGNED NOT NULL,
+    `last_message` TEXT DEFAULT NULL,
+    `last_message_time` DATETIME DEFAULT NULL,
+    `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_conversation_item_parties` (`item_id`, `buyer_id`, `seller_id`),
+    KEY `idx_conversation_buyer_time` (`buyer_id`, `last_message_time`),
+    KEY `idx_conversation_seller_time` (`seller_id`, `last_message_time`),
+    CONSTRAINT `chk_conversation_parties` CHECK (`buyer_id` <> `seller_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
 CREATE TABLE IF NOT EXISTS `review` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `order_id` BIGINT UNSIGNED NOT NULL,
@@ -166,7 +181,7 @@ CREATE TABLE IF NOT EXISTS `review` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_review_order_reviewer` (`order_id`, `reviewer_id`),
-    KEY `idx_review_reviewee` (`reviewee_id`),
+    KEY `idx_review_reviewee_created` (`reviewee_id`, `created_at`),
     CONSTRAINT `chk_review_rating` CHECK (`rating` BETWEEN 1 AND 5),
     CONSTRAINT `chk_review_parties` CHECK (`reviewer_id` <> `reviewee_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -191,26 +206,31 @@ CREATE TABLE IF NOT EXISTS `report` (
 
 CREATE TABLE IF NOT EXISTS `message` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `conversation_id` VARCHAR(64) NOT NULL,
+    `conversation_id` BIGINT UNSIGNED NOT NULL,
     `sender_id` BIGINT UNSIGNED NOT NULL,
     `receiver_id` BIGINT UNSIGNED NOT NULL,
     `content` TEXT NOT NULL,
-    `message_type` VARCHAR(20) NOT NULL DEFAULT 'TEXT',
+    `msg_type` VARCHAR(20) NOT NULL DEFAULT 'TEXT',
     `is_read` TINYINT(1) NOT NULL DEFAULT 0,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
-    KEY `idx_message_conversation_created` (`conversation_id`, `created_at`),
-    KEY `idx_message_receiver_read` (`receiver_id`, `is_read`)
+    KEY `idx_message_conversation_time` (`conversation_id`, `create_time`),
+    KEY `idx_message_conversation_id` (`conversation_id`, `id`),
+    KEY `idx_message_receiver_read` (`receiver_id`, `is_read`),
+    CONSTRAINT `chk_message_type` CHECK (`msg_type` IN ('TEXT', 'IMAGE')),
+    CONSTRAINT `chk_message_parties` CHECK (`sender_id` <> `receiver_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `credit_log` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `user_id` BIGINT UNSIGNED NOT NULL,
-    `change_value` INT NOT NULL,
+    `delta` INT NOT NULL,
     `reason` VARCHAR(255) NOT NULL,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `ref_id` BIGINT UNSIGNED DEFAULT NULL,
+    `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
-    KEY `idx_credit_log_user_created` (`user_id`, `created_at`)
+    KEY `idx_credit_log_user_time` (`user_id`, `create_time`),
+    KEY `idx_credit_log_user_reason_ref` (`user_id`, `reason`, `ref_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `admin` (

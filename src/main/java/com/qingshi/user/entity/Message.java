@@ -14,14 +14,14 @@ public class Message {
 
     @TableId(type = IdType.AUTO)
     private Long id;
-    private String conversationId;
+    private Long conversationId;
     private Long senderId;
     private Long receiverId;
     private String content;
-    private String messageType;
+    private String msgType;
 
     @TableField("is_read")
     private Boolean readStatus;
 
-    private LocalDateTime createdAt;
+    private LocalDateTime createTime;
 }

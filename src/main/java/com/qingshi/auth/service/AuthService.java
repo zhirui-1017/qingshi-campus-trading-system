@@ -26,6 +26,7 @@ import com.qingshi.common.BusinessException;
 import com.qingshi.user.converter.UserConverter;
 import com.qingshi.user.entity.User;
 import com.qingshi.user.mapper.UserMapper;
+import com.qingshi.user.service.CreditService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -54,6 +55,7 @@ public class AuthService {
     private final AuthAuditService authAuditService;
     private final InputSafetyService inputSafetyService;
     private final PasswordEncoder passwordEncoder;
+    private final CreditService creditService;
 
     public LoginResponse loginWechat(LoginRequest request, HttpServletRequest httpRequest) {
         String openid = wechatService.exchangeOpenid(request.getCode());
@@ -257,6 +259,7 @@ public class AuthService {
         updateUser.setRealName(apply.getRealName());
         updateUser.setAuthStatus(AuthStatus.VERIFIED);
         userMapper.updateById(updateUser);
+        creditService.grantCertificationBonus(applicant.getId(), null);
 
         authAuditService.record(currentUser, "APPROVE", applyId,
                 "通过用户 " + applicant.getId() + " 的校园认证申请", request);

@@ -275,6 +275,7 @@ public class ItemService {
         if (seller != null) {
             dto.setSellerNickname(seller.getNickname());
             dto.setSellerAuthStatus(seller.getAuthStatus());
+            dto.setSellerCertified(AuthStatus.VERIFIED.equals(seller.getAuthStatus()));
             dto.setSellerCreditScore(seller.getCreditScore());
         }
         return dto;
