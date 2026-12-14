@@ -1,8 +1,5 @@
 package com.qingshi.order.dto;
 
-import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -12,34 +9,21 @@ import java.time.LocalDateTime;
 public class TradeOrderDTO {
 
     private Long id;
-
-    @Size(max = 64)
     private String orderNo;
-
-    @NotNull
     private Long itemId;
-
-    @NotNull
     private Long buyerId;
-
-    @NotNull
     private Long sellerId;
-
-    @NotNull
-    @DecimalMin("0.01")
+    private Long campusId;
     private BigDecimal amount;
-
-    @Size(max = 32)
-    private String tradeMethod;
-
-    @Size(max = 512)
+    private String deliveryMethod;
     private String deliveryInfo;
-
+    private String buyerDeliveryInfo;
+    private LocalDateTime buyerDeliveryTime;
     private String status;
-
-    @Size(max = 512)
     private String cancelReason;
-
-    private LocalDateTime createdAt;
-    private LocalDateTime completedAt;
+    private String remark;
+    private LocalDateTime createTime;
+    private LocalDateTime confirmTime;
+    private LocalDateTime deliverTime;
+    private LocalDateTime completeTime;
 }

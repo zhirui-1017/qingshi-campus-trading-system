@@ -73,3 +73,9 @@ item:
     storage-dir: ${ITEM_IMAGE_STORAGE_DIR:uploads/items}
     public-base-url: ${ITEM_IMAGE_PUBLIC_BASE_URL:/uploads/items}
     max-size-bytes: ${ITEM_IMAGE_MAX_SIZE_BYTES:5242880}
+
+order:
+  lock-ttl-minutes: ${ORDER_LOCK_TTL_MINUTES:5}
+  confirm-timeout-hours: ${ORDER_CONFIRM_TIMEOUT_HOURS:24}
+  auto-confirm-receipt-days: ${ORDER_AUTO_CONFIRM_RECEIPT_DAYS:7}
+  scan-batch-size: ${ORDER_SCAN_BATCH_SIZE:200}

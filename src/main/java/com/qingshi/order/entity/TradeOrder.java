@@ -18,11 +18,28 @@ public class TradeOrder {
     private Long itemId;
     private Long buyerId;
     private Long sellerId;
+    private Long campusId;
     private BigDecimal amount;
-    private String tradeMethod;
+    private String deliveryMethod;
     private String deliveryInfo;
+    private String buyerDeliveryInfo;
+    private LocalDateTime buyerDeliveryTime;
     private String status;
     private String cancelReason;
-    private LocalDateTime createdAt;
-    private LocalDateTime completedAt;
+    private String remark;
+    private LocalDateTime createTime;
+    private LocalDateTime confirmTime;
+    private LocalDateTime deliverTime;
+    private LocalDateTime completeTime;
+
+    /**
+     * Compatibility accessors for the already implemented review module.
+     */
+    public LocalDateTime getCompletedAt() {
+        return completeTime;
+    }
+
+    public void setCompletedAt(LocalDateTime completedAt) {
+        this.completeTime = completedAt;
+    }
 }
