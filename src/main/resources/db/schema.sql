@@ -1,0 +1,162 @@
+CREATE DATABASE IF NOT EXISTS `qingshi`
+    DEFAULT CHARACTER SET utf8mb4
+    COLLATE utf8mb4_0900_ai_ci;
+
+USE `qingshi`;
+
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `user` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `student_no` VARCHAR(32) NOT NULL,
+    `nickname` VARCHAR(64) NOT NULL,
+    `avatar_url` VARCHAR(512) DEFAULT NULL,
+    `phone` VARCHAR(20) NOT NULL,
+    `password` VARCHAR(100) NOT NULL COMMENT 'BCrypt hash',
+    `department` VARCHAR(128) DEFAULT NULL,
+    `campus_id` BIGINT UNSIGNED DEFAULT NULL,
+    `certification_status` VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED',
+    `credit_score` INT NOT NULL DEFAULT 100,
+    `role` VARCHAR(20) NOT NULL DEFAULT 'USER',
+    `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_student_no` (`student_no`),
+    UNIQUE KEY `uk_user_phone` (`phone`),
+    KEY `idx_user_campus_status` (`campus_id`, `status`),
+    CONSTRAINT `chk_user_credit_score` CHECK (`credit_score` BETWEEN 0 AND 1000)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `category` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `parent_id` BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `name` VARCHAR(64) NOT NULL,
+    `icon_url` VARCHAR(512) DEFAULT NULL,
+    `sort_order` INT NOT NULL DEFAULT 0,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'ENABLED',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_category_parent_name` (`parent_id`, `name`),
+    KEY `idx_category_status_sort` (`status`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `item` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `seller_id` BIGINT UNSIGNED NOT NULL,
+    `category_id` BIGINT UNSIGNED NOT NULL,
+    `campus_id` BIGINT UNSIGNED DEFAULT NULL,
+    `title` VARCHAR(128) NOT NULL,
+    `description` TEXT NOT NULL,
+    `item_condition` VARCHAR(32) DEFAULT NULL,
+    `price` DECIMAL(10, 2) NOT NULL,
+    `original_price` DECIMAL(10, 2) DEFAULT NULL,
+    `image_urls` TEXT DEFAULT NULL,
+    `delivery_method` VARCHAR(32) DEFAULT NULL,
+    `status` ENUM('DRAFT', 'PENDING_REVIEW', 'ON_SALE', 'RESERVED', 'SOLD', 'OFF_SHELF', 'VIOLATION')
+        NOT NULL DEFAULT 'DRAFT',
+    `audit_status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    `view_count` INT UNSIGNED NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_item_seller_status` (`seller_id`, `status`),
+    KEY `idx_item_category_status` (`category_id`, `status`),
+    KEY `idx_item_campus_status` (`campus_id`, `status`),
+    CONSTRAINT `chk_item_price` CHECK (`price` > 0),
+    CONSTRAINT `chk_item_original_price` CHECK (`original_price` IS NULL OR `original_price` >= 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `trade_order` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `order_no` VARCHAR(64) NOT NULL,
+    `item_id` BIGINT UNSIGNED NOT NULL,
+    `buyer_id` BIGINT UNSIGNED NOT NULL,
+    `seller_id` BIGINT UNSIGNED NOT NULL,
+    `amount` DECIMAL(10, 2) NOT NULL,
+    `trade_method` VARCHAR(32) DEFAULT NULL,
+    `delivery_info` VARCHAR(512) DEFAULT NULL,
+    `status` ENUM('PENDING_CONFIRMATION', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'CLOSED')
+        NOT NULL DEFAULT 'PENDING_CONFIRMATION',
+    `in_progress_key` TINYINT GENERATED ALWAYS AS (
+        CASE WHEN `status` = 'IN_PROGRESS' THEN 1 ELSE NULL END
+    ) STORED,
+    `cancel_reason` VARCHAR(512) DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `completed_at` DATETIME DEFAULT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_trade_order_no` (`order_no`),
+    UNIQUE KEY `uk_trade_order_active_item_buyer` (`item_id`, `buyer_id`, `in_progress_key`),
+    KEY `idx_trade_order_buyer_status` (`buyer_id`, `status`),
+    KEY `idx_trade_order_seller_status` (`seller_id`, `status`),
+    CONSTRAINT `chk_trade_order_amount` CHECK (`amount` > 0),
+    CONSTRAINT `chk_trade_order_parties` CHECK (`buyer_id` <> `seller_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `review` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `order_id` BIGINT UNSIGNED NOT NULL,
+    `reviewer_id` BIGINT UNSIGNED NOT NULL,
+    `reviewee_id` BIGINT UNSIGNED NOT NULL,
+    `rating` TINYINT UNSIGNED NOT NULL,
+    `tags` VARCHAR(512) DEFAULT NULL,
+    `content` VARCHAR(1000) DEFAULT NULL,
+    `display_status` VARCHAR(20) NOT NULL DEFAULT 'VISIBLE',
+    `appeal_content` VARCHAR(1000) DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_review_order_reviewer` (`order_id`, `reviewer_id`),
+    KEY `idx_review_reviewee` (`reviewee_id`),
+    CONSTRAINT `chk_review_rating` CHECK (`rating` BETWEEN 1 AND 5),
+    CONSTRAINT `chk_review_parties` CHECK (`reviewer_id` <> `reviewee_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `report` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `reporter_id` BIGINT UNSIGNED NOT NULL,
+    `target_type` VARCHAR(20) NOT NULL,
+    `target_id` BIGINT UNSIGNED NOT NULL,
+    `reason` VARCHAR(128) NOT NULL,
+    `description` VARCHAR(1000) DEFAULT NULL,
+    `evidence_urls` TEXT DEFAULT NULL,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    `handler_id` BIGINT UNSIGNED DEFAULT NULL,
+    `handle_result` VARCHAR(1000) DEFAULT NULL,
+    `handled_at` DATETIME DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_report_target` (`target_type`, `target_id`),
+    KEY `idx_report_status_created` (`status`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `message` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `conversation_id` VARCHAR(64) NOT NULL,
+    `sender_id` BIGINT UNSIGNED NOT NULL,
+    `receiver_id` BIGINT UNSIGNED NOT NULL,
+    `content` TEXT NOT NULL,
+    `message_type` VARCHAR(20) NOT NULL DEFAULT 'TEXT',
+    `is_read` TINYINT(1) NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_message_conversation_created` (`conversation_id`, `created_at`),
+    KEY `idx_message_receiver_read` (`receiver_id`, `is_read`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `credit_log` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `change_value` INT NOT NULL,
+    `reason` VARCHAR(255) NOT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_credit_log_user_created` (`user_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `admin` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_admin_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
