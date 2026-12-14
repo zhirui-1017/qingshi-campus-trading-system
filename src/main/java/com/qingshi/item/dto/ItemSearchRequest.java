@@ -30,6 +30,9 @@ public class ItemSearchRequest {
     @Size(max = 32, message = "成色不能超过 32 个字符")
     private String condition;
 
+    @Size(max = 32, message = "交付方式不能超过 32 个字符")
+    private String deliveryMethod;
+
     private String sort;
 
     @Min(value = 1, message = "页码必须大于 0")

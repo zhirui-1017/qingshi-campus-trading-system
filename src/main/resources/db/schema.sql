@@ -100,6 +100,26 @@ CREATE TABLE IF NOT EXISTS `category` (
     KEY `idx_category_status_sort` (`status`, `sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
+CREATE TABLE IF NOT EXISTS `campus` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `name` VARCHAR(64) NOT NULL,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'ENABLED',
+    `sort_order` INT NOT NULL DEFAULT 0,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_campus_name` (`name`),
+    KEY `idx_campus_status_sort` (`status`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+INSERT IGNORE INTO `campus` (`name`, `status`, `sort_order`)
+VALUES ('主校区', 'ENABLED', 1);
+
+INSERT IGNORE INTO `category` (`parent_id`, `name`, `sort_order`, `status`)
+VALUES (0, '教材书籍', 1, 'ENABLED'),
+       (0, '数码电子', 2, 'ENABLED'),
+       (0, '生活用品', 3, 'ENABLED'),
+       (0, '文体器材', 4, 'ENABLED');
+
 CREATE TABLE IF NOT EXISTS `item` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     `seller_id` BIGINT UNSIGNED NOT NULL,
@@ -112,9 +132,12 @@ CREATE TABLE IF NOT EXISTS `item` (
     `original_price` DECIMAL(10, 2) DEFAULT NULL,
     `image_urls` TEXT DEFAULT NULL,
     `delivery_method` VARCHAR(32) DEFAULT NULL,
-    `status` ENUM('DRAFT', 'PENDING', 'ON_SALE', 'RESERVED', 'SOLD', 'OFF_SHELF', 'VIOLATION')
+    `status` ENUM('DRAFT', 'PENDING', 'ON_SALE', 'RESERVED', 'SOLD', 'OFF_SHELF', 'VIOLATION', 'REJECTED')
         NOT NULL DEFAULT 'PENDING',
     `audit_status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    `reject_reason` VARCHAR(512) DEFAULT NULL,
+    `reviewer_id` BIGINT UNSIGNED DEFAULT NULL,
+    `reviewed_at` DATETIME DEFAULT NULL,
     `view_count` INT UNSIGNED NOT NULL DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -123,6 +146,7 @@ CREATE TABLE IF NOT EXISTS `item` (
     KEY `idx_item_category_status` (`category_id`, `status`),
     KEY `idx_item_status` (`status`),
     KEY `idx_item_campus_id` (`campus_id`),
+    KEY `idx_item_status_view_count` (`status`, `view_count`),
     CONSTRAINT `chk_item_price` CHECK (`price` > 0),
     CONSTRAINT `chk_item_original_price` CHECK (`original_price` IS NULL OR `original_price` >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -44,10 +44,13 @@ public class UpdateItemRequest {
 
     @JsonAlias("imageUrls")
     @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
-    @Size(max = 9, message = "商品图片不能超过 9 张")
+    @Size(min = 1, max = 9, message = "商品图片数量必须在 1 到 9 张之间")
     private List<
             @NotBlank(message = "图片地址不能为空")
-            @Pattern(regexp = "^https?://.+$", message = "图片地址必须为 HTTP 或 HTTPS URL")
+            @Pattern(
+                    regexp = "^(https?://.+|/uploads/items/[A-Za-z0-9._-]+)$",
+                    message = "图片地址必须为 HTTP/HTTPS URL 或系统上传地址"
+            )
             @Size(max = 512, message = "图片地址不能超过 512 个字符")
             String> images;
 }

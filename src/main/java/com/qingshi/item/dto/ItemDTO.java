@@ -23,6 +23,8 @@ public class ItemDTO {
     private String deliveryMethod;
     private ItemStatus status;
     private String auditStatus;
+    private String rejectReason;
+    private LocalDateTime reviewedAt;
     private Integer viewCount;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -52,10 +53,14 @@ public class CreateItemRequest {
 
     @JsonAlias("imageUrls")
     @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
+    @NotEmpty(message = "至少上传 1 张商品图片")
     @Size(max = 9, message = "商品图片不能超过 9 张")
     private List<
             @NotBlank(message = "图片地址不能为空")
-            @Pattern(regexp = "^https?://.+$", message = "图片地址必须为 HTTP 或 HTTPS URL")
+            @Pattern(
+                    regexp = "^(https?://.+|/uploads/items/[A-Za-z0-9._-]+)$",
+                    message = "图片地址必须为 HTTP/HTTPS URL 或系统上传地址"
+            )
             @Size(max = 512, message = "图片地址不能超过 512 个字符")
             String> images;
 }

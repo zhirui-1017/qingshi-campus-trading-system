@@ -9,17 +9,20 @@ import com.qingshi.auth.domain.AuthStatus;
 import com.qingshi.auth.domain.UserRole;
 import com.qingshi.auth.exception.AuthForbiddenException;
 import com.qingshi.auth.exception.UnauthorizedException;
-import com.qingshi.auth.service.InputSafetyService;
 import com.qingshi.common.BusinessException;
 import com.qingshi.common.PageResult;
+import com.qingshi.item.domain.DeliveryMethod;
 import com.qingshi.item.dto.CreateItemRequest;
 import com.qingshi.item.dto.ItemDTO;
 import com.qingshi.item.dto.ItemDetailDTO;
+import com.qingshi.item.dto.ItemRejectRequest;
 import com.qingshi.item.dto.ItemSearchRequest;
 import com.qingshi.item.dto.UpdateItemRequest;
+import com.qingshi.item.entity.Campus;
 import com.qingshi.item.entity.Category;
 import com.qingshi.item.entity.Item;
 import com.qingshi.item.entity.ItemStatus;
+import com.qingshi.item.mapper.CampusMapper;
 import com.qingshi.item.mapper.CategoryMapper;
 import com.qingshi.item.mapper.ItemMapper;
 import com.qingshi.user.entity.User;
@@ -29,6 +32,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -43,11 +47,18 @@ public class ItemService {
     private static final int DEFAULT_PAGE_SIZE = 10;
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_IMAGES = 9;
+    private static final int RELATED_ITEM_LIMIT = 4;
     private static final String AUDIT_PENDING = "PENDING";
+    private static final String AUDIT_APPROVED = "APPROVED";
+    private static final String AUDIT_REJECTED = "REJECTED";
+    private static final String RISK_WARNING =
+            "请优先选择校内公共场所当面验货交易，不要脱离平台沟通或提前向陌生账户转账。";
+    private static final String IMAGE_URL_PATTERN = "^(https?://.+|/uploads/items/[A-Za-z0-9._-]+)$";
 
     private static final Set<ItemStatus> EDITABLE_STATUSES = EnumSet.of(
             ItemStatus.DRAFT,
             ItemStatus.PENDING,
+            ItemStatus.REJECTED,
             ItemStatus.ON_SALE,
             ItemStatus.OFF_SHELF
     );
@@ -59,37 +70,43 @@ public class ItemService {
             ItemStatus.OFF_SHELF
     );
 
+    private static final Set<ItemStatus> REFINABLE_STATUSES = EnumSet.of(
+            ItemStatus.DRAFT,
+            ItemStatus.PENDING,
+            ItemStatus.REJECTED
+    );
+
     private final ItemMapper itemMapper;
     private final CategoryMapper categoryMapper;
+    private final CampusMapper campusMapper;
     private final UserMapper userMapper;
     private final ObjectMapper objectMapper;
-    private final InputSafetyService inputSafetyService;
+    private final ItemContentSafetyService contentSafetyService;
+    private final ItemAuditPolicy auditPolicy;
+    private final SearchHistoryService searchHistoryService;
 
     @Transactional
     public ItemDTO create(User currentUser, CreateItemRequest request) {
         requireVerified(currentUser);
         validatePrice(request.getPrice());
+        validateOriginalPrice(request.getOriginalPrice());
         validateCategory(request.getCategoryId());
-
-        String title = normalizeRequiredText(request.getTitle(), "标题", 128);
-        String description = normalizeRequiredText(request.getDescription(), "描述", 5000);
-        String condition = normalizeRequiredText(request.getCondition(), "成色", 32);
-        String deliveryMethod = normalizeRequiredText(request.getDeliveryMethod(), "交付方式", 32);
+        validateCampus(request.getCampusId());
+        String deliveryMethod = normalizeDeliveryMethod(request.getDeliveryMethod());
 
         Item item = new Item();
         item.setSellerId(currentUser.getId());
         item.setCategoryId(request.getCategoryId());
         item.setCampusId(request.getCampusId());
-        item.setTitle(title);
-        item.setDescription(description);
-        item.setItemCondition(condition);
+        item.setTitle(normalizeRequiredText(request.getTitle(), "标题", 128));
+        item.setDescription(normalizeRequiredText(request.getDescription(), "描述", 5000));
+        item.setItemCondition(normalizeRequiredText(request.getCondition(), "成色", 32));
         item.setPrice(request.getPrice());
         item.setOriginalPrice(request.getOriginalPrice());
         item.setImageUrls(serializeImages(request.getImages()));
         item.setDeliveryMethod(deliveryMethod);
-        item.setStatus(ItemStatus.PENDING);
-        item.setAuditStatus(AUDIT_PENDING);
         item.setViewCount(0);
+        applySubmissionState(item);
 
         itemMapper.insert(item);
         return toDto(selectFresh(item.getId(), item));
@@ -97,6 +114,7 @@ public class ItemService {
 
     @Transactional
     public ItemDTO update(User currentUser, Long id, UpdateItemRequest request) {
+        requireVerified(currentUser);
         Item existing = getExistingItem(id);
         requireOwner(existing, currentUser);
         assertEditable(existing.getStatus());
@@ -119,6 +137,7 @@ public class ItemService {
             changed = true;
         }
         if (request.getOriginalPrice() != null) {
+            validateOriginalPrice(request.getOriginalPrice());
             update.setOriginalPrice(request.getOriginalPrice());
             changed = true;
         }
@@ -132,11 +151,12 @@ public class ItemService {
             changed = true;
         }
         if (request.getCampusId() != null) {
+            validateCampus(request.getCampusId());
             update.setCampusId(request.getCampusId());
             changed = true;
         }
         if (request.getDeliveryMethod() != null) {
-            update.setDeliveryMethod(normalizeRequiredText(request.getDeliveryMethod(), "交付方式", 32));
+            update.setDeliveryMethod(normalizeDeliveryMethod(request.getDeliveryMethod()));
             changed = true;
         }
         if (request.getImages() != null) {
@@ -149,9 +169,29 @@ public class ItemService {
         }
 
         itemMapper.updateById(update);
-        Item fallback = copyItem(existing);
-        applyUpdate(fallback, update);
-        return toDto(selectFresh(id, fallback));
+
+        Item candidate = copyItem(existing);
+        applyUpdate(candidate, update);
+        if (REFINABLE_STATUSES.contains(existing.getStatus())) {
+            applySubmissionState(candidate);
+            persistAuditState(candidate);
+        }
+        return toDto(selectFresh(id, candidate));
+    }
+
+    @Transactional
+    public ItemDTO resubmit(User currentUser, Long id) {
+        requireVerified(currentUser);
+        Item existing = getExistingItem(id);
+        requireOwner(existing, currentUser);
+        if (!ItemStatus.REJECTED.equals(existing.getStatus())) {
+            throw new BusinessException(409, "只有审核驳回的商品可以重新提交");
+        }
+
+        Item candidate = copyItem(existing);
+        applySubmissionState(candidate);
+        persistAuditState(candidate);
+        return toDto(selectFresh(id, candidate));
     }
 
     @Transactional
@@ -186,16 +226,10 @@ public class ItemService {
             throw new BusinessException(409, "只有已下架商品可以重新上架");
         }
 
-        Item update = new Item();
-        update.setId(id);
-        update.setStatus(ItemStatus.PENDING);
-        update.setAuditStatus(AUDIT_PENDING);
-        itemMapper.updateById(update);
-
-        Item fallback = copyItem(existing);
-        fallback.setStatus(ItemStatus.PENDING);
-        fallback.setAuditStatus(AUDIT_PENDING);
-        return toDto(selectFresh(id, fallback));
+        Item candidate = copyItem(existing);
+        applySubmissionState(candidate);
+        persistAuditState(candidate);
+        return toDto(selectFresh(id, candidate));
     }
 
     public PageResult<ItemDTO> listMyItems(User currentUser, String status, Integer page, Integer size) {
@@ -211,6 +245,135 @@ public class ItemService {
         }
         query.orderByDesc(Item::getCreatedAt).orderByDesc(Item::getId);
 
+        return queryPage(pageNumber, pageSize, query);
+    }
+
+    public PageResult<ItemDTO> listPendingAudit(User currentUser, Integer page, Integer size) {
+        requireAdmin(currentUser);
+        int pageNumber = normalizePage(page);
+        int pageSize = normalizeSize(size);
+
+        LambdaQueryWrapper<Item> query = new LambdaQueryWrapper<>();
+        query.eq(Item::getStatus, ItemStatus.PENDING)
+                .orderByAsc(Item::getUpdatedAt)
+                .orderByAsc(Item::getId);
+        return queryPage(pageNumber, pageSize, query);
+    }
+
+    @Transactional
+    public ItemDTO approve(User currentUser, Long id) {
+        requireAdmin(currentUser);
+        Item existing = getExistingItem(id);
+        if (!ItemStatus.PENDING.equals(existing.getStatus())) {
+            throw new BusinessException(409, "只有待审核商品可以通过审核");
+        }
+
+        Item candidate = copyItem(existing);
+        candidate.setStatus(ItemStatus.ON_SALE);
+        candidate.setAuditStatus(AUDIT_APPROVED);
+        candidate.setRejectReason(null);
+        candidate.setReviewerId(currentUser.getId());
+        candidate.setReviewedAt(LocalDateTime.now());
+        persistAuditState(candidate);
+        return toDto(selectFresh(id, candidate));
+    }
+
+    @Transactional
+    public ItemDTO reject(User currentUser, Long id, ItemRejectRequest request) {
+        requireAdmin(currentUser);
+        Item existing = getExistingItem(id);
+        if (!ItemStatus.PENDING.equals(existing.getStatus())) {
+            throw new BusinessException(409, "只有待审核商品可以驳回");
+        }
+        String reason = normalizeBasicText(request.getReason(), "驳回原因", 512);
+
+        Item candidate = copyItem(existing);
+        candidate.setStatus(ItemStatus.REJECTED);
+        candidate.setAuditStatus(AUDIT_REJECTED);
+        candidate.setRejectReason(reason);
+        candidate.setReviewerId(currentUser.getId());
+        candidate.setReviewedAt(LocalDateTime.now());
+        persistAuditState(candidate);
+        return toDto(selectFresh(id, candidate));
+    }
+
+    public PageResult<ItemDTO> search(User currentUser, ItemSearchRequest request) {
+        int pageNumber = normalizePage(request.getPage());
+        int pageSize = normalizeSize(request.getSize());
+        validatePriceRange(request.getMinPrice(), request.getMaxPrice());
+
+        String rawKeyword = trimToNull(request.getKeyword());
+        String keyword = escapeLike(rawKeyword);
+        String condition = trimToNull(request.getCondition());
+        String deliveryMethod = trimToNull(request.getDeliveryMethod());
+        if (deliveryMethod != null) {
+            deliveryMethod = normalizeDeliveryMethod(deliveryMethod);
+        }
+        String sort = normalizeSort(request.getSort());
+        Long currentCampusId = currentUser == null ? null : currentUser.getCampusId();
+
+        Page<Item> pageRequest = new Page<>(pageNumber, pageSize);
+        Page<Item> pageResult = itemMapper.searchOnSale(
+                pageRequest,
+                keyword,
+                request.getCategoryId(),
+                request.getCampusId(),
+                request.getMinPrice(),
+                request.getMaxPrice(),
+                condition,
+                deliveryMethod,
+                currentCampusId,
+                sort
+        );
+
+        if (pageResult == null) {
+            return PageResult.of(List.of(), 0, pageNumber, pageSize);
+        }
+        List<Item> safeRecords = pageResult.getRecords() == null ? List.of() : pageResult.getRecords();
+        List<ItemDTO> dtoRecords = safeRecords.stream().map(this::toDto).toList();
+
+        if (currentUser != null && rawKeyword != null) {
+            searchHistoryService.record(currentUser, rawKeyword);
+        }
+        return PageResult.of(
+                dtoRecords,
+                pageResult.getTotal(),
+                pageResult.getCurrent() > 0 ? pageResult.getCurrent() : pageNumber,
+                pageResult.getSize() > 0 ? pageResult.getSize() : pageSize
+        );
+    }
+
+    @Transactional
+    public ItemDetailDTO getDetail(User currentUser, Long id) {
+        Item item = getExistingItem(id);
+        if (!ItemStatus.ON_SALE.equals(item.getStatus()) && !canManage(currentUser, item)) {
+            throw new AuthForbiddenException("该商品当前不可查看");
+        }
+
+        if (ItemStatus.ON_SALE.equals(item.getStatus())) {
+            itemMapper.incrementViewCount(id);
+            int viewCount = item.getViewCount() == null ? 1 : item.getViewCount() + 1;
+            item.setViewCount(viewCount);
+        }
+
+        User seller = userMapper.selectById(item.getSellerId());
+        ItemDetailDTO dto = new ItemDetailDTO();
+        fillDto(dto, item);
+        if (seller != null) {
+            dto.setSellerNickname(seller.getNickname());
+            dto.setSellerAuthStatus(seller.getAuthStatus());
+            dto.setSellerCertified(AuthStatus.VERIFIED.equals(seller.getAuthStatus()));
+            dto.setSellerCreditScore(seller.getCreditScore());
+        }
+
+        Long currentCampusId = currentUser == null ? null : currentUser.getCampusId();
+        List<Item> related = itemMapper.selectRelated(id, item.getCategoryId(), currentCampusId, RELATED_ITEM_LIMIT);
+        dto.setRelatedItems(related == null ? List.of() : related.stream().map(this::toDto).toList());
+        dto.setRiskWarning(RISK_WARNING);
+        return dto;
+    }
+
+    private PageResult<ItemDTO> queryPage(int pageNumber, int pageSize, LambdaQueryWrapper<Item> query) {
         Page<Item> pageRequest = new Page<>(pageNumber, pageSize);
         Page<Item> pageResult = itemMapper.selectPage(pageRequest, query);
         if (pageResult == null) {
@@ -227,58 +390,24 @@ public class ItemService {
         );
     }
 
-    public PageResult<ItemDTO> search(User currentUser, ItemSearchRequest request) {
-        int pageNumber = normalizePage(request.getPage());
-        int pageSize = normalizeSize(request.getSize());
-        validatePriceRange(request.getMinPrice(), request.getMaxPrice());
-
-        String sort = normalizeSort(request.getSort());
-        String keyword = escapeLike(trimToNull(request.getKeyword()));
-        String condition = trimToNull(request.getCondition());
-        Long currentCampusId = currentUser == null ? null : currentUser.getCampusId();
-
-        Page<Item> pageRequest = new Page<>(pageNumber, pageSize);
-        Page<Item> pageResult = itemMapper.searchOnSale(
-                pageRequest,
-                keyword,
-                request.getCategoryId(),
-                request.getCampusId(),
-                request.getMinPrice(),
-                request.getMaxPrice(),
-                condition,
-                currentCampusId,
-                sort
-        );
-
-        if (pageResult == null) {
-            return PageResult.of(List.of(), 0, pageNumber, pageSize);
-        }
-        List<Item> safeRecords = pageResult.getRecords() == null ? List.of() : pageResult.getRecords();
-        List<ItemDTO> dtoRecords = safeRecords.stream().map(this::toDto).toList();
-        return PageResult.of(
-                dtoRecords,
-                pageResult.getTotal(),
-                pageResult.getCurrent() > 0 ? pageResult.getCurrent() : pageNumber,
-                pageResult.getSize() > 0 ? pageResult.getSize() : pageSize
-        );
+    private void applySubmissionState(Item item) {
+        boolean autoApproved = auditPolicy.shouldAutoApprove(item);
+        item.setStatus(autoApproved ? ItemStatus.ON_SALE : ItemStatus.PENDING);
+        item.setAuditStatus(autoApproved ? AUDIT_APPROVED : AUDIT_PENDING);
+        item.setRejectReason(null);
+        item.setReviewerId(null);
+        item.setReviewedAt(autoApproved ? LocalDateTime.now() : null);
     }
 
-    public ItemDetailDTO getDetail(User currentUser, Long id) {
-        Item item = getExistingItem(id);
-        if (!ItemStatus.ON_SALE.equals(item.getStatus()) && !canManage(currentUser, item)) {
-            throw new AuthForbiddenException("该商品当前不可查看");
-        }
-
-        User seller = userMapper.selectById(item.getSellerId());
-        ItemDetailDTO dto = new ItemDetailDTO();
-        fillDto(dto, item);
-        if (seller != null) {
-            dto.setSellerNickname(seller.getNickname());
-            dto.setSellerAuthStatus(seller.getAuthStatus());
-            dto.setSellerCertified(AuthStatus.VERIFIED.equals(seller.getAuthStatus()));
-            dto.setSellerCreditScore(seller.getCreditScore());
-        }
-        return dto;
+    private void persistAuditState(Item item) {
+        itemMapper.updateAuditState(
+                item.getId(),
+                item.getStatus(),
+                item.getAuditStatus(),
+                item.getRejectReason(),
+                item.getReviewerId(),
+                item.getReviewedAt()
+        );
     }
 
     private void assertEditable(ItemStatus status) {
@@ -297,9 +426,37 @@ public class ItemService {
         }
     }
 
+    private void validateCampus(Long campusId) {
+        Campus campus = campusMapper.selectById(campusId);
+        if (campus == null) {
+            throw new BusinessException(404, "校区不存在");
+        }
+        if (!"ENABLED".equalsIgnoreCase(campus.getStatus())) {
+            throw new BusinessException(400, "校区已停用");
+        }
+    }
+
+    private String normalizeDeliveryMethod(String deliveryMethod) {
+        String normalized = trimToNull(deliveryMethod);
+        if (normalized == null) {
+            throw new BusinessException(400, "交付方式不能为空");
+        }
+        normalized = normalized.toUpperCase(Locale.ROOT);
+        if (!DeliveryMethod.isValidCode(normalized)) {
+            throw new BusinessException(400, "不支持的交付方式");
+        }
+        return normalized;
+    }
+
     private void validatePrice(BigDecimal price) {
         if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(400, "价格必须大于 0");
+        }
+    }
+
+    private void validateOriginalPrice(BigDecimal originalPrice) {
+        if (originalPrice != null && originalPrice.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(400, "原价不能小于 0");
         }
     }
 
@@ -323,13 +480,25 @@ public class ItemService {
         if (normalized.length() > maxLength) {
             throw new BusinessException(400, fieldName + "不能超过 " + maxLength + " 个字符");
         }
-        inputSafetyService.assertSafeText(normalized, fieldName);
+        contentSafetyService.assertProductText(normalized, fieldName);
+        return normalized;
+    }
+
+    private String normalizeBasicText(String value, String fieldName, int maxLength) {
+        String normalized = trimToNull(value);
+        if (normalized == null) {
+            throw new BusinessException(400, fieldName + "不能为空");
+        }
+        if (normalized.length() > maxLength) {
+            throw new BusinessException(400, fieldName + "不能超过 " + maxLength + " 个字符");
+        }
+        contentSafetyService.assertBasicSafeText(normalized, fieldName);
         return normalized;
     }
 
     private List<String> normalizeImages(List<String> images) {
         if (images == null || images.isEmpty()) {
-            return List.of();
+            throw new BusinessException(400, "至少上传 1 张商品图片");
         }
         if (images.size() > MAX_IMAGES) {
             throw new BusinessException(400, "商品图片不能超过 " + MAX_IMAGES + " 张");
@@ -344,8 +513,8 @@ public class ItemService {
             if (value.length() > 512) {
                 throw new BusinessException(400, "图片地址不能超过 512 个字符");
             }
-            if (!value.matches("^https?://.+$")) {
-                throw new BusinessException(400, "图片地址必须为 HTTP 或 HTTPS URL");
+            if (!value.matches(IMAGE_URL_PATTERN)) {
+                throw new BusinessException(400, "图片地址必须为 HTTP/HTTPS URL 或系统上传地址");
             }
             normalized.add(value);
         }
@@ -410,6 +579,13 @@ public class ItemService {
         }
     }
 
+    private void requireAdmin(User currentUser) {
+        requireAuthenticated(currentUser);
+        if (!UserRole.ADMIN.equals(currentUser.getRole())) {
+            throw new AuthForbiddenException("仅管理员可执行该操作");
+        }
+    }
+
     private void requireOwner(Item item, User currentUser) {
         requireAuthenticated(currentUser);
         if (!Objects.equals(item.getSellerId(), currentUser.getId())) {
@@ -447,7 +623,8 @@ public class ItemService {
             case "latest", "default", "create_time_desc", "newest" -> "LATEST";
             case "price_asc", "priceasc" -> "PRICE_ASC";
             case "price_desc", "pricedesc", "price" -> "PRICE_DESC";
-            default -> throw new BusinessException(400, "排序方式仅支持 latest、price_asc、price_desc");
+            case "popular", "hot", "view_count_desc" -> "POPULAR";
+            default -> throw new BusinessException(400, "排序方式仅支持 latest、price_asc、price_desc、popular");
         };
     }
 
@@ -508,6 +685,8 @@ public class ItemService {
         dto.setDeliveryMethod(item.getDeliveryMethod());
         dto.setStatus(item.getStatus());
         dto.setAuditStatus(item.getAuditStatus());
+        dto.setRejectReason(item.getRejectReason());
+        dto.setReviewedAt(item.getReviewedAt());
         dto.setViewCount(item.getViewCount());
         dto.setCreatedAt(item.getCreatedAt());
         dto.setUpdatedAt(item.getUpdatedAt());
@@ -528,6 +707,9 @@ public class ItemService {
         copy.setDeliveryMethod(source.getDeliveryMethod());
         copy.setStatus(source.getStatus());
         copy.setAuditStatus(source.getAuditStatus());
+        copy.setRejectReason(source.getRejectReason());
+        copy.setReviewerId(source.getReviewerId());
+        copy.setReviewedAt(source.getReviewedAt());
         copy.setViewCount(source.getViewCount());
         copy.setCreatedAt(source.getCreatedAt());
         copy.setUpdatedAt(source.getUpdatedAt());

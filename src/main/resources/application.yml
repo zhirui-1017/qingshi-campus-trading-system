@@ -19,6 +19,10 @@ spring:
   jackson:
     time-zone: Asia/Shanghai
     date-format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
 
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
@@ -44,3 +48,21 @@ sms:
   mock-code: ${SMS_MOCK_CODE:123456}
   code-expiration-seconds: ${SMS_CODE_EXPIRATION_SECONDS:300}
   send-cooldown-seconds: ${SMS_SEND_COOLDOWN_SECONDS:60}
+
+item:
+  audit:
+    auto-approve-enabled: ${ITEM_AUTO_APPROVE_ENABLED:false}
+    auto-approve-max-price: ${ITEM_AUTO_APPROVE_MAX_PRICE:5000.00}
+    sensitive-words:
+      - 代考
+      - 办证
+      - 违禁品
+      - 枪支
+      - 毒品
+      - 赌博
+      - 色情
+      - 诈骗
+  image:
+    storage-dir: ${ITEM_IMAGE_STORAGE_DIR:uploads/items}
+    public-base-url: ${ITEM_IMAGE_PUBLIC_BASE_URL:/uploads/items}
+    max-size-bytes: ${ITEM_IMAGE_MAX_SIZE_BYTES:5242880}

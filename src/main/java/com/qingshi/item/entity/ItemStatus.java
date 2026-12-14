@@ -7,5 +7,6 @@ public enum ItemStatus {
     RESERVED,
     SOLD,
     OFF_SHELF,
-    VIOLATION
+    VIOLATION,
+    REJECTED
 }

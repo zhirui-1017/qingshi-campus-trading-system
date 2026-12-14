@@ -19,8 +19,13 @@ class ItemRequestJsonTest {
                 "{\"imageUrls\":\"https://img.example.com/b.jpg\"}",
                 CreateItemRequest.class
         );
+        CreateItemRequest uploadedUrlRequest = objectMapper.readValue(
+                "{\"images\":[\"/uploads/items/c.png\"]}",
+                CreateItemRequest.class
+        );
 
         assertThat(arrayRequest.getImages()).containsExactly("https://img.example.com/a.jpg");
         assertThat(aliasRequest.getImages()).containsExactly("https://img.example.com/b.jpg");
+        assertThat(uploadedUrlRequest.getImages()).containsExactly("/uploads/items/c.png");
     }
 }

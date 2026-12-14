@@ -5,6 +5,73 @@
 <mapper namespace="com.qingshi.item.mapper.ItemMapper">
 
     <select id="searchOnSale" resultType="com.qingshi.item.entity.Item">
+        SELECT i.id,
+               i.seller_id,
+               i.category_id,
+               i.campus_id,
+               i.title,
+               i.description,
+               i.item_condition,
+               i.price,
+               i.original_price,
+               i.image_urls,
+               i.delivery_method,
+               i.status,
+               i.audit_status,
+               i.reject_reason,
+               i.reviewer_id,
+               i.reviewed_at,
+               i.view_count,
+               i.created_at,
+               i.updated_at
+        FROM item i
+        LEFT JOIN category c ON c.id = i.category_id
+        WHERE i.status = 'ON_SALE'
+        <if test="keyword != null and keyword != ''">
+            AND (
+                i.title LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+                OR i.description LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+                OR c.name LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+            )
+        </if>
+        <if test="categoryId != null">
+            AND i.category_id = #{categoryId}
+        </if>
+        <if test="campusId != null">
+            AND i.campus_id = #{campusId}
+        </if>
+        <if test="minPrice != null">
+            AND i.price &gt;= #{minPrice}
+        </if>
+        <if test="maxPrice != null">
+            AND i.price &lt;= #{maxPrice}
+        </if>
+        <if test="condition != null and condition != ''">
+            AND i.item_condition = #{condition}
+        </if>
+        <if test="deliveryMethod != null and deliveryMethod != ''">
+            AND i.delivery_method = #{deliveryMethod}
+        </if>
+        ORDER BY
+        <if test="currentCampusId != null">
+            (i.campus_id = #{currentCampusId}) DESC,
+        </if>
+        <choose>
+            <when test="sort == 'PRICE_ASC'">
+                i.price ASC,
+            </when>
+            <when test="sort == 'PRICE_DESC'">
+                i.price DESC,
+            </when>
+            <when test="sort == 'POPULAR'">
+                i.view_count DESC,
+            </when>
+        </choose>
+        i.created_at DESC,
+        i.id DESC
+    </select>
+
+    <select id="selectRelated" resultType="com.qingshi.item.entity.Item">
         SELECT id,
                seller_id,
                category_id,
@@ -18,45 +85,25 @@
                delivery_method,
                status,
                audit_status,
+               reject_reason,
+               reviewer_id,
+               reviewed_at,
                view_count,
                created_at,
                updated_at
         FROM item
         WHERE status = 'ON_SALE'
-        <if test="keyword != null and keyword != ''">
-            AND (
-                title LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
-                OR description LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
-            )
-        </if>
-        <if test="categoryId != null">
-            AND category_id = #{categoryId}
-        </if>
-        <if test="campusId != null">
-            AND campus_id = #{campusId}
-        </if>
-        <if test="minPrice != null">
-            AND price &gt;= #{minPrice}
-        </if>
-        <if test="maxPrice != null">
-            AND price &lt;= #{maxPrice}
-        </if>
-        <if test="condition != null and condition != ''">
-            AND item_condition = #{condition}
-        </if>
+          AND id != #{excludeId}
         ORDER BY
+        <if test="categoryId != null">
+            (category_id = #{categoryId}) DESC,
+        </if>
         <if test="currentCampusId != null">
             (campus_id = #{currentCampusId}) DESC,
         </if>
-        <choose>
-            <when test="sort == 'PRICE_ASC'">
-                price ASC,
-            </when>
-            <when test="sort == 'PRICE_DESC'">
-                price DESC,
-            </when>
-        </choose>
+        view_count DESC,
         created_at DESC,
         id DESC
+        LIMIT #{limit}
     </select>
 </mapper>

@@ -17,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ItemMapperXmlTest {
 
     @Test
-    void searchSqlOnlyQueriesOnSaleItemsAndSupportsCampusPriorityAndPriceSort() throws Exception {
+    void searchSqlOnlyQueriesOnSaleItemsAndSupportsAllFiltersAndPriceSort() throws Exception {
         Configuration configuration = new Configuration();
         String resource = "mapper/item/ItemMapper.xml";
         try (InputStream input = Resources.getResourceAsStream(resource)) {
@@ -41,20 +41,54 @@ class ItemMapperXmlTest {
         parameters.put("minPrice", new BigDecimal("10.00"));
         parameters.put("maxPrice", new BigDecimal("50.00"));
         parameters.put("condition", "九成新");
+        parameters.put("deliveryMethod", "CAMPUS_MEET");
         parameters.put("currentCampusId", 10L);
         parameters.put("sort", "PRICE_ASC");
 
         BoundSql boundSql = statement.getBoundSql(parameters);
         String sql = boundSql.getSql().replaceAll("\\s+", " ");
 
-        assertThat(sql).contains("WHERE status = 'ON_SALE'");
-        assertThat(sql).contains("title LIKE CONCAT('%', ?, '%') ESCAPE '!'");
-        assertThat(sql).contains("description LIKE CONCAT('%', ?, '%') ESCAPE '!'");
-        assertThat(sql).contains("category_id = ?");
-        assertThat(sql).contains("campus_id = ?");
-        assertThat(sql).contains("price >= ?");
-        assertThat(sql).contains("price <= ?");
-        assertThat(sql).contains("item_condition = ?");
-        assertThat(sql).contains("(campus_id = ?) DESC, price ASC, created_at DESC, id DESC");
+        assertThat(sql).contains("LEFT JOIN category c ON c.id = i.category_id");
+        assertThat(sql).contains("WHERE i.status = 'ON_SALE'");
+        assertThat(sql).contains("i.title LIKE CONCAT('%', ?, '%') ESCAPE '!'");
+        assertThat(sql).contains("i.description LIKE CONCAT('%', ?, '%') ESCAPE '!'");
+        assertThat(sql).contains("c.name LIKE CONCAT('%', ?, '%') ESCAPE '!'");
+        assertThat(sql).contains("i.category_id = ?");
+        assertThat(sql).contains("i.campus_id = ?");
+        assertThat(sql).contains("i.price >= ?");
+        assertThat(sql).contains("i.price <= ?");
+        assertThat(sql).contains("i.item_condition = ?");
+        assertThat(sql).contains("i.delivery_method = ?");
+        assertThat(sql).contains("(i.campus_id = ?) DESC, i.price ASC, i.created_at DESC, i.id DESC");
+    }
+
+    @Test
+    void relatedSqlPrioritizesSameCategoryAndCampusThenPopularity() throws Exception {
+        Configuration configuration = new Configuration();
+        String resource = "mapper/item/ItemMapper.xml";
+        try (InputStream input = Resources.getResourceAsStream(resource)) {
+            XMLMapperBuilder builder = new XMLMapperBuilder(
+                    input,
+                    configuration,
+                    resource,
+                    configuration.getSqlFragments()
+            );
+            builder.parse();
+        }
+        MappedStatement statement = configuration.getMappedStatement(
+                "com.qingshi.item.mapper.ItemMapper.selectRelated"
+        );
+
+        Map<String, Object> parameters = new HashMap<>();
+        parameters.put("excludeId", 100L);
+        parameters.put("categoryId", 2L);
+        parameters.put("currentCampusId", 10L);
+        parameters.put("limit", 4);
+        String sql = statement.getBoundSql(parameters).getSql().replaceAll("\\s+", " ");
+
+        assertThat(sql).contains("WHERE status = 'ON_SALE' AND id != ?");
+        assertThat(sql).contains("(category_id = ?) DESC");
+        assertThat(sql).contains("(campus_id = ?) DESC");
+        assertThat(sql).contains("view_count DESC, created_at DESC, id DESC LIMIT ?");
     }
 }

@@ -26,6 +26,9 @@ public class Item {
     private String deliveryMethod;
     private ItemStatus status;
     private String auditStatus;
+    private String rejectReason;
+    private Long reviewerId;
+    private LocalDateTime reviewedAt;
     private Integer viewCount;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
