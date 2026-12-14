@@ -26,6 +26,15 @@ public class ItemImageStorageService {
 
     public ItemImageUploadDTO upload(User currentUser, MultipartFile file) {
         requireVerified(currentUser);
+        return store(file);
+    }
+
+    public ItemImageUploadDTO uploadEvidence(User currentUser, MultipartFile file) {
+        requireAuthenticated(currentUser);
+        return store(file);
+    }
+
+    private ItemImageUploadDTO store(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BusinessException(400, "请选择需要上传的图片");
         }
@@ -126,11 +135,15 @@ public class ItemImageStorageService {
     }
 
     private void requireVerified(User currentUser) {
-        if (currentUser == null) {
-            throw new UnauthorizedException("请先登录");
-        }
+        requireAuthenticated(currentUser);
         if (!AuthStatus.VERIFIED.equals(currentUser.getAuthStatus())) {
             throw new AuthForbiddenException("仅完成校园认证的用户可上传商品图片");
+        }
+    }
+
+    private void requireAuthenticated(User currentUser) {
+        if (currentUser == null) {
+            throw new UnauthorizedException("请先登录");
         }
     }
 

@@ -33,6 +33,9 @@ public class User {
     private Boolean messageReminderEnabled;
     private String role;
     private String status;
+    private String statusReason;
+    private Long statusUpdatedBy;
+    private LocalDateTime statusUpdatedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -28,6 +28,9 @@ public class UserConverter {
         dto.setCreditScore(user.getCreditScore());
         dto.setRole(user.getRole());
         dto.setStatus(user.getStatus());
+        dto.setStatusReason(user.getStatusReason());
+        dto.setStatusUpdatedBy(user.getStatusUpdatedBy());
+        dto.setStatusUpdatedAt(user.getStatusUpdatedAt());
         dto.setCreatedAt(user.getCreatedAt());
         dto.setUpdatedAt(user.getUpdatedAt());
         return dto;

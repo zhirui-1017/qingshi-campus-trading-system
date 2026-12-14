@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS `user` (
     `message_reminder_enabled` TINYINT(1) NOT NULL DEFAULT 1,
     `role` VARCHAR(20) NOT NULL DEFAULT 'USER',
     `status` VARCHAR(20) NOT NULL DEFAULT 'ACTIVE',
+    `status_reason` VARCHAR(512) DEFAULT NULL COMMENT '封禁或解封原因',
+    `status_updated_by` BIGINT UNSIGNED DEFAULT NULL COMMENT '最近一次状态调整管理员 ID',
+    `status_updated_at` DATETIME DEFAULT NULL COMMENT '最近一次状态调整时间',
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
@@ -136,9 +139,9 @@ CREATE TABLE IF NOT EXISTS `item` (
     `status` ENUM('DRAFT', 'PENDING', 'ON_SALE', 'RESERVED', 'SOLD', 'OFF_SHELF', 'VIOLATION', 'REJECTED')
         NOT NULL DEFAULT 'PENDING',
     `audit_status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
-    `reject_reason` VARCHAR(512) DEFAULT NULL,
-    `reviewer_id` BIGINT UNSIGNED DEFAULT NULL,
-    `reviewed_at` DATETIME DEFAULT NULL,
+    `reject_reason` VARCHAR(512) DEFAULT NULL COMMENT '审核意见，等价 audit_reason',
+    `reviewer_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '审核人/下架操作人，等价 audit_by',
+    `reviewed_at` DATETIME DEFAULT NULL COMMENT '审核或下架时间，等价 audit_time',
     `view_count` INT UNSIGNED NOT NULL DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -158,24 +161,51 @@ CREATE TABLE IF NOT EXISTS `trade_order` (
     `item_id` BIGINT UNSIGNED NOT NULL,
     `buyer_id` BIGINT UNSIGNED NOT NULL,
     `seller_id` BIGINT UNSIGNED NOT NULL,
+    `campus_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '订单所属校区',
     `amount` DECIMAL(10, 2) NOT NULL,
-    `trade_method` VARCHAR(32) DEFAULT NULL,
-    `delivery_info` VARCHAR(512) DEFAULT NULL,
-    `status` ENUM('PENDING_CONFIRMATION', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'CLOSED')
-        NOT NULL DEFAULT 'PENDING_CONFIRMATION',
-    `in_progress_key` TINYINT GENERATED ALWAYS AS (
-        CASE WHEN `status` = 'IN_PROGRESS' THEN 1 ELSE NULL END
+    `delivery_method` VARCHAR(32) NOT NULL,
+    `delivery_info` VARCHAR(512) DEFAULT NULL COMMENT '交付地点或快递信息',
+    `buyer_delivery_info` VARCHAR(512) DEFAULT NULL COMMENT '买方登记的交付信息',
+    `buyer_delivery_time` DATETIME DEFAULT NULL,
+    `status` ENUM('PENDING_SELLER', 'TO_DELIVER', 'DELIVERING', 'COMPLETED', 'CANCELLED', 'AFTER_SALE')
+        NOT NULL DEFAULT 'PENDING_SELLER',
+    `active_key` TINYINT GENERATED ALWAYS AS (
+        CASE
+            WHEN `status` IN ('PENDING_SELLER', 'TO_DELIVER', 'DELIVERING', 'AFTER_SALE') THEN 1
+            ELSE NULL
+        END
     ) STORED,
-    `cancel_reason` VARCHAR(512) DEFAULT NULL,
-    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    `completed_at` DATETIME DEFAULT NULL,
+    `cancel_reason` VARCHAR(512) DEFAULT NULL COMMENT '取消、拒绝、超时或售后原因',
+    `remark` VARCHAR(512) DEFAULT NULL,
+    `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `confirm_time` DATETIME DEFAULT NULL,
+    `deliver_time` DATETIME DEFAULT NULL,
+    `complete_time` DATETIME DEFAULT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_trade_order_no` (`order_no`),
-    UNIQUE KEY `uk_trade_order_active_item_buyer` (`item_id`, `buyer_id`, `in_progress_key`),
-    KEY `idx_trade_order_buyer_status` (`buyer_id`, `status`),
-    KEY `idx_trade_order_seller_status` (`seller_id`, `status`),
+    UNIQUE KEY `uk_trade_order_active_item` (`item_id`, `active_key`),
+    KEY `idx_trade_order_item_buyer_status` (`item_id`, `buyer_id`, `status`),
+    KEY `idx_trade_order_buyer_status_time` (`buyer_id`, `status`, `create_time`),
+    KEY `idx_trade_order_seller_status_time` (`seller_id`, `status`, `create_time`),
+    KEY `idx_trade_order_campus_time` (`campus_id`, `create_time`),
+    KEY `idx_trade_order_pending_time` (`status`, `create_time`),
     CONSTRAINT `chk_trade_order_amount` CHECK (`amount` > 0),
     CONSTRAINT `chk_trade_order_parties` CHECK (`buyer_id` <> `seller_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `trade_order_trace` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `order_id` BIGINT UNSIGNED NOT NULL,
+    `operator_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '系统自动操作时为空',
+    `operator_role` VARCHAR(20) NOT NULL COMMENT 'BUYER, SELLER, ADMIN, SYSTEM',
+    `action` VARCHAR(32) NOT NULL,
+    `from_status` VARCHAR(32) DEFAULT NULL,
+    `to_status` VARCHAR(32) DEFAULT NULL,
+    `description` VARCHAR(1000) DEFAULT NULL,
+    `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_trade_order_trace_order_time` (`order_id`, `create_time`),
+    KEY `idx_trade_order_trace_operator_time` (`operator_id`, `create_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `conversation` (
@@ -216,10 +246,12 @@ CREATE TABLE IF NOT EXISTS `report` (
     `reporter_id` BIGINT UNSIGNED NOT NULL,
     `target_type` VARCHAR(20) NOT NULL,
     `target_id` BIGINT UNSIGNED NOT NULL,
+    `campus_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '举报所属校区',
     `reason` VARCHAR(128) NOT NULL,
     `description` VARCHAR(1000) DEFAULT NULL,
     `evidence_urls` TEXT DEFAULT NULL,
     `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    `handle_action` VARCHAR(20) DEFAULT NULL COMMENT 'IGNORE/WARN/TAKEDOWN/LIMIT/BAN',
     `handler_id` BIGINT UNSIGNED DEFAULT NULL,
     `handle_result` VARCHAR(1000) DEFAULT NULL,
     `handled_at` DATETIME DEFAULT NULL,
@@ -264,4 +296,17 @@ CREATE TABLE IF NOT EXISTS `admin` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_admin_user_id` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `admin_operation_log` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `operator_id` BIGINT UNSIGNED NOT NULL COMMENT '管理员用户 ID',
+    `action` VARCHAR(64) NOT NULL COMMENT '管理员操作动作',
+    `target_type` VARCHAR(32) NOT NULL COMMENT '操作对象类型',
+    `target_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '操作对象 ID',
+    `detail` VARCHAR(1000) DEFAULT NULL COMMENT '操作详情',
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_admin_op_operator_time` (`operator_id`, `created_at`),
+    KEY `idx_admin_op_target` (`target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

@@ -42,6 +42,12 @@ public class UserDTO {
 
     private String status;
 
+    private String statusReason;
+
+    private Long statusUpdatedBy;
+
+    private LocalDateTime statusUpdatedAt;
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

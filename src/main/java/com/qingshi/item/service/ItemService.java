@@ -298,6 +298,26 @@ public class ItemService {
         return toDto(selectFresh(id, candidate));
     }
 
+    @Transactional
+    public ItemDTO takedown(User currentUser, Long id, ItemRejectRequest request) {
+        requireAdmin(currentUser);
+        Item existing = getExistingItem(id);
+        if (!ItemStatus.ON_SALE.equals(existing.getStatus())
+                && !ItemStatus.RESERVED.equals(existing.getStatus())) {
+            throw new BusinessException(409, "只有已上架或被订单占用的商品可以违规下架");
+        }
+        String reason = normalizeBasicText(request.getReason(), "下架原因", 512);
+
+        Item candidate = copyItem(existing);
+        candidate.setStatus(ItemStatus.VIOLATION);
+        candidate.setAuditStatus(AUDIT_REJECTED);
+        candidate.setRejectReason(reason);
+        candidate.setReviewerId(currentUser.getId());
+        candidate.setReviewedAt(LocalDateTime.now());
+        persistAuditState(candidate);
+        return toDto(selectFresh(id, candidate));
+    }
+
     public PageResult<ItemDTO> search(User currentUser, ItemSearchRequest request) {
         int pageNumber = normalizePage(request.getPage());
         int pageSize = normalizeSize(request.getSize());
@@ -690,6 +710,7 @@ public class ItemService {
         dto.setStatus(item.getStatus());
         dto.setAuditStatus(item.getAuditStatus());
         dto.setRejectReason(item.getRejectReason());
+        dto.setReviewerId(item.getReviewerId());
         dto.setReviewedAt(item.getReviewedAt());
         dto.setViewCount(item.getViewCount());
         dto.setCreatedAt(item.getCreatedAt());

@@ -16,10 +16,12 @@ public class Report {
     private Long reporterId;
     private String targetType;
     private Long targetId;
+    private Long campusId;
     private String reason;
     private String description;
     private String evidenceUrls;
     private String status;
+    private String handleAction;
     private Long handlerId;
     private String handleResult;
     private LocalDateTime handledAt;

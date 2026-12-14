@@ -24,6 +24,7 @@ public class ItemDTO {
     private ItemStatus status;
     private String auditStatus;
     private String rejectReason;
+    private Long reviewerId;
     private LocalDateTime reviewedAt;
     private Integer viewCount;
     private LocalDateTime createdAt;
