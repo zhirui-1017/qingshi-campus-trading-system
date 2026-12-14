@@ -2,7 +2,7 @@ package com.qingshi.item.entity;
 
 public enum ItemStatus {
     DRAFT,
-    PENDING_REVIEW,
+    PENDING,
     ON_SALE,
     RESERVED,
     SOLD,

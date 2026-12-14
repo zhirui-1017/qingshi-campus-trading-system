@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.qingshi.item.mapper.ItemMapper">
+
+    <select id="searchOnSale" resultType="com.qingshi.item.entity.Item">
+        SELECT id,
+               seller_id,
+               category_id,
+               campus_id,
+               title,
+               description,
+               item_condition,
+               price,
+               original_price,
+               image_urls,
+               delivery_method,
+               status,
+               audit_status,
+               view_count,
+               created_at,
+               updated_at
+        FROM item
+        WHERE status = 'ON_SALE'
+        <if test="keyword != null and keyword != ''">
+            AND (
+                title LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+                OR description LIKE CONCAT('%', #{keyword}, '%') ESCAPE '!'
+            )
+        </if>
+        <if test="categoryId != null">
+            AND category_id = #{categoryId}
+        </if>
+        <if test="campusId != null">
+            AND campus_id = #{campusId}
+        </if>
+        <if test="minPrice != null">
+            AND price &gt;= #{minPrice}
+        </if>
+        <if test="maxPrice != null">
+            AND price &lt;= #{maxPrice}
+        </if>
+        <if test="condition != null and condition != ''">
+            AND item_condition = #{condition}
+        </if>
+        ORDER BY
+        <if test="currentCampusId != null">
+            (campus_id = #{currentCampusId}) DESC,
+        </if>
+        <choose>
+            <when test="sort == 'PRICE_ASC'">
+                price ASC,
+            </when>
+            <when test="sort == 'PRICE_DESC'">
+                price DESC,
+            </when>
+        </choose>
+        created_at DESC,
+        id DESC
+    </select>
+</mapper>

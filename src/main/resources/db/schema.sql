@@ -8,13 +8,19 @@ SET NAMES utf8mb4;
 
 CREATE TABLE IF NOT EXISTS `user` (
     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    `student_no` VARCHAR(32) NOT NULL,
-    `nickname` VARCHAR(64) NOT NULL,
+    `openid` VARCHAR(128) DEFAULT NULL COMMENT '微信 openid',
+    `student_no` VARCHAR(32) DEFAULT NULL,
+    `real_name` VARCHAR(64) DEFAULT NULL,
+    `campus_email` VARCHAR(128) DEFAULT NULL,
+    `nickname` VARCHAR(64) NOT NULL DEFAULT '微信用户',
     `avatar_url` VARCHAR(512) DEFAULT NULL,
-    `phone` VARCHAR(20) NOT NULL,
-    `password` VARCHAR(100) NOT NULL COMMENT 'BCrypt hash',
+    `phone` VARCHAR(20) DEFAULT NULL COMMENT '完整手机号仅存库，不直接返回前端',
+    `password` VARCHAR(100) DEFAULT NULL COMMENT 'BCrypt hash',
+    `grade` VARCHAR(32) DEFAULT NULL,
     `department` VARCHAR(128) DEFAULT NULL,
     `campus_id` BIGINT UNSIGNED DEFAULT NULL,
+    `delivery_location` VARCHAR(255) DEFAULT NULL COMMENT '默认校内交付地点',
+    `bio` VARCHAR(500) DEFAULT NULL,
     `certification_status` VARCHAR(20) NOT NULL DEFAULT 'UNVERIFIED',
     `credit_score` INT NOT NULL DEFAULT 100,
     `role` VARCHAR(20) NOT NULL DEFAULT 'USER',
@@ -22,10 +28,63 @@ CREATE TABLE IF NOT EXISTS `user` (
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_user_openid` (`openid`),
     UNIQUE KEY `uk_user_student_no` (`student_no`),
+    UNIQUE KEY `uk_user_campus_email` (`campus_email`),
     UNIQUE KEY `uk_user_phone` (`phone`),
     KEY `idx_user_campus_status` (`campus_id`, `status`),
     CONSTRAINT `chk_user_credit_score` CHECK (`credit_score` BETWEEN 0 AND 1000)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `auth_apply` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `student_no` VARCHAR(32) DEFAULT NULL,
+    `campus_email` VARCHAR(128) DEFAULT NULL,
+    `real_name` VARCHAR(64) NOT NULL,
+    `evidence_url` VARCHAR(512) DEFAULT NULL,
+    `status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+    `reject_reason` VARCHAR(512) DEFAULT NULL,
+    `reviewer_id` BIGINT UNSIGNED DEFAULT NULL,
+    `submitted_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `reviewed_at` DATETIME DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    `pending_key` TINYINT GENERATED ALWAYS AS (
+        CASE WHEN `status` = 'PENDING' THEN 1 ELSE NULL END
+    ) STORED,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_auth_apply_user_pending` (`user_id`, `pending_key`),
+    KEY `idx_auth_apply_status_submitted` (`status`, `submitted_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `login_record` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id` BIGINT UNSIGNED NOT NULL,
+    `login_type` VARCHAR(20) NOT NULL,
+    `success` TINYINT(1) NOT NULL,
+    `risk_flag` TINYINT(1) NOT NULL DEFAULT 0,
+    `ip_address` VARCHAR(64) DEFAULT NULL,
+    `user_agent` VARCHAR(512) DEFAULT NULL,
+    `failure_reason` VARCHAR(255) DEFAULT NULL,
+    `login_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_login_record_user_time` (`user_id`, `login_at`),
+    KEY `idx_login_record_user_success_ip` (`user_id`, `success`, `ip_address`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `auth_audit_log` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `operator_id` BIGINT UNSIGNED NOT NULL,
+    `action` VARCHAR(32) NOT NULL,
+    `target_type` VARCHAR(32) NOT NULL,
+    `target_id` BIGINT UNSIGNED NOT NULL,
+    `detail` VARCHAR(1000) DEFAULT NULL,
+    `ip_address` VARCHAR(64) DEFAULT NULL,
+    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    KEY `idx_auth_audit_operator_time` (`operator_id`, `created_at`),
+    KEY `idx_auth_audit_target` (`target_type`, `target_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS `category` (
@@ -53,8 +112,8 @@ CREATE TABLE IF NOT EXISTS `item` (
     `original_price` DECIMAL(10, 2) DEFAULT NULL,
     `image_urls` TEXT DEFAULT NULL,
     `delivery_method` VARCHAR(32) DEFAULT NULL,
-    `status` ENUM('DRAFT', 'PENDING_REVIEW', 'ON_SALE', 'RESERVED', 'SOLD', 'OFF_SHELF', 'VIOLATION')
-        NOT NULL DEFAULT 'DRAFT',
+    `status` ENUM('DRAFT', 'PENDING', 'ON_SALE', 'RESERVED', 'SOLD', 'OFF_SHELF', 'VIOLATION')
+        NOT NULL DEFAULT 'PENDING',
     `audit_status` VARCHAR(20) NOT NULL DEFAULT 'PENDING',
     `view_count` INT UNSIGNED NOT NULL DEFAULT 0,
     `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -62,7 +121,8 @@ CREATE TABLE IF NOT EXISTS `item` (
     PRIMARY KEY (`id`),
     KEY `idx_item_seller_status` (`seller_id`, `status`),
     KEY `idx_item_category_status` (`category_id`, `status`),
-    KEY `idx_item_campus_status` (`campus_id`, `status`),
+    KEY `idx_item_status` (`status`),
+    KEY `idx_item_campus_id` (`campus_id`),
     CONSTRAINT `chk_item_price` CHECK (`price` > 0),
     CONSTRAINT `chk_item_original_price` CHECK (`original_price` IS NULL OR `original_price` >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

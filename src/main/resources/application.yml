@@ -36,3 +36,11 @@ jwt:
 wechat:
   appid: ${WECHAT_APPID:dev-placeholder}
   secret: ${WECHAT_SECRET:dev-placeholder}
+  mock: ${WECHAT_MOCK:false}
+  jscode2session-url: ${WECHAT_JSCODE2SESSION_URL:https://api.weixin.qq.com/sns/jscode2session}
+
+sms:
+  mock: ${SMS_MOCK:true}
+  mock-code: ${SMS_MOCK_CODE:123456}
+  code-expiration-seconds: ${SMS_CODE_EXPIRATION_SECONDS:300}
+  send-cooldown-seconds: ${SMS_SEND_COOLDOWN_SECONDS:60}

@@ -1,12 +1,565 @@
 package com.qingshi.item.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.qingshi.auth.domain.AuthStatus;
+import com.qingshi.auth.domain.UserRole;
+import com.qingshi.auth.exception.AuthForbiddenException;
+import com.qingshi.auth.exception.UnauthorizedException;
+import com.qingshi.auth.service.InputSafetyService;
+import com.qingshi.common.BusinessException;
+import com.qingshi.common.PageResult;
+import com.qingshi.item.dto.CreateItemRequest;
 import com.qingshi.item.dto.ItemDTO;
+import com.qingshi.item.dto.ItemDetailDTO;
+import com.qingshi.item.dto.ItemSearchRequest;
+import com.qingshi.item.dto.UpdateItemRequest;
+import com.qingshi.item.entity.Category;
+import com.qingshi.item.entity.Item;
+import com.qingshi.item.entity.ItemStatus;
+import com.qingshi.item.mapper.CategoryMapper;
+import com.qingshi.item.mapper.ItemMapper;
+import com.qingshi.user.entity.User;
+import com.qingshi.user.mapper.UserMapper;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 
 @Service
+@RequiredArgsConstructor
 public class ItemService {
 
-    public ItemDTO getById(Long id) {
-        throw new UnsupportedOperationException();
+    private static final int DEFAULT_PAGE_SIZE = 10;
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_IMAGES = 9;
+    private static final String AUDIT_PENDING = "PENDING";
+
+    private static final Set<ItemStatus> EDITABLE_STATUSES = EnumSet.of(
+            ItemStatus.DRAFT,
+            ItemStatus.PENDING,
+            ItemStatus.ON_SALE,
+            ItemStatus.OFF_SHELF
+    );
+
+    private static final Set<ItemStatus> OFF_SHELF_ALLOWED_STATUSES = EnumSet.of(
+            ItemStatus.DRAFT,
+            ItemStatus.PENDING,
+            ItemStatus.ON_SALE,
+            ItemStatus.OFF_SHELF
+    );
+
+    private final ItemMapper itemMapper;
+    private final CategoryMapper categoryMapper;
+    private final UserMapper userMapper;
+    private final ObjectMapper objectMapper;
+    private final InputSafetyService inputSafetyService;
+
+    @Transactional
+    public ItemDTO create(User currentUser, CreateItemRequest request) {
+        requireVerified(currentUser);
+        validatePrice(request.getPrice());
+        validateCategory(request.getCategoryId());
+
+        String title = normalizeRequiredText(request.getTitle(), "标题", 128);
+        String description = normalizeRequiredText(request.getDescription(), "描述", 5000);
+        String condition = normalizeRequiredText(request.getCondition(), "成色", 32);
+        String deliveryMethod = normalizeRequiredText(request.getDeliveryMethod(), "交付方式", 32);
+
+        Item item = new Item();
+        item.setSellerId(currentUser.getId());
+        item.setCategoryId(request.getCategoryId());
+        item.setCampusId(request.getCampusId());
+        item.setTitle(title);
+        item.setDescription(description);
+        item.setItemCondition(condition);
+        item.setPrice(request.getPrice());
+        item.setOriginalPrice(request.getOriginalPrice());
+        item.setImageUrls(serializeImages(request.getImages()));
+        item.setDeliveryMethod(deliveryMethod);
+        item.setStatus(ItemStatus.PENDING);
+        item.setAuditStatus(AUDIT_PENDING);
+        item.setViewCount(0);
+
+        itemMapper.insert(item);
+        return toDto(selectFresh(item.getId(), item));
+    }
+
+    @Transactional
+    public ItemDTO update(User currentUser, Long id, UpdateItemRequest request) {
+        Item existing = getExistingItem(id);
+        requireOwner(existing, currentUser);
+        assertEditable(existing.getStatus());
+
+        Item update = new Item();
+        update.setId(id);
+        boolean changed = false;
+
+        if (request.getTitle() != null) {
+            update.setTitle(normalizeRequiredText(request.getTitle(), "标题", 128));
+            changed = true;
+        }
+        if (request.getDescription() != null) {
+            update.setDescription(normalizeRequiredText(request.getDescription(), "描述", 5000));
+            changed = true;
+        }
+        if (request.getPrice() != null) {
+            validatePrice(request.getPrice());
+            update.setPrice(request.getPrice());
+            changed = true;
+        }
+        if (request.getOriginalPrice() != null) {
+            update.setOriginalPrice(request.getOriginalPrice());
+            changed = true;
+        }
+        if (request.getCondition() != null) {
+            update.setItemCondition(normalizeRequiredText(request.getCondition(), "成色", 32));
+            changed = true;
+        }
+        if (request.getCategoryId() != null) {
+            validateCategory(request.getCategoryId());
+            update.setCategoryId(request.getCategoryId());
+            changed = true;
+        }
+        if (request.getCampusId() != null) {
+            update.setCampusId(request.getCampusId());
+            changed = true;
+        }
+        if (request.getDeliveryMethod() != null) {
+            update.setDeliveryMethod(normalizeRequiredText(request.getDeliveryMethod(), "交付方式", 32));
+            changed = true;
+        }
+        if (request.getImages() != null) {
+            update.setImageUrls(serializeImages(request.getImages()));
+            changed = true;
+        }
+
+        if (!changed) {
+            throw new BusinessException(400, "没有需要更新的商品信息");
+        }
+
+        itemMapper.updateById(update);
+        Item fallback = copyItem(existing);
+        applyUpdate(fallback, update);
+        return toDto(selectFresh(id, fallback));
+    }
+
+    @Transactional
+    public ItemDTO offShelf(User currentUser, Long id) {
+        Item existing = getExistingItem(id);
+        requireOwner(existing, currentUser);
+
+        if (ItemStatus.OFF_SHELF.equals(existing.getStatus())) {
+            return toDto(existing);
+        }
+        if (!OFF_SHELF_ALLOWED_STATUSES.contains(existing.getStatus())) {
+            throw new BusinessException(409, "当前商品状态不允许下架");
+        }
+
+        Item update = new Item();
+        update.setId(id);
+        update.setStatus(ItemStatus.OFF_SHELF);
+        itemMapper.updateById(update);
+
+        Item fallback = copyItem(existing);
+        fallback.setStatus(ItemStatus.OFF_SHELF);
+        return toDto(selectFresh(id, fallback));
+    }
+
+    @Transactional
+    public ItemDTO onShelf(User currentUser, Long id) {
+        requireVerified(currentUser);
+        Item existing = getExistingItem(id);
+        requireOwner(existing, currentUser);
+
+        if (!ItemStatus.OFF_SHELF.equals(existing.getStatus())) {
+            throw new BusinessException(409, "只有已下架商品可以重新上架");
+        }
+
+        Item update = new Item();
+        update.setId(id);
+        update.setStatus(ItemStatus.PENDING);
+        update.setAuditStatus(AUDIT_PENDING);
+        itemMapper.updateById(update);
+
+        Item fallback = copyItem(existing);
+        fallback.setStatus(ItemStatus.PENDING);
+        fallback.setAuditStatus(AUDIT_PENDING);
+        return toDto(selectFresh(id, fallback));
+    }
+
+    public PageResult<ItemDTO> listMyItems(User currentUser, String status, Integer page, Integer size) {
+        requireAuthenticated(currentUser);
+        ItemStatus itemStatus = parseStatus(status);
+        int pageNumber = normalizePage(page);
+        int pageSize = normalizeSize(size);
+
+        LambdaQueryWrapper<Item> query = new LambdaQueryWrapper<>();
+        query.eq(Item::getSellerId, currentUser.getId());
+        if (itemStatus != null) {
+            query.eq(Item::getStatus, itemStatus);
+        }
+        query.orderByDesc(Item::getCreatedAt).orderByDesc(Item::getId);
+
+        Page<Item> pageRequest = new Page<>(pageNumber, pageSize);
+        Page<Item> pageResult = itemMapper.selectPage(pageRequest, query);
+        if (pageResult == null) {
+            return PageResult.of(List.of(), 0, pageNumber, pageSize);
+        }
+
+        List<Item> records = pageResult.getRecords() == null ? List.of() : pageResult.getRecords();
+        List<ItemDTO> dtoRecords = records.stream().map(this::toDto).toList();
+        return PageResult.of(
+                dtoRecords,
+                pageResult.getTotal(),
+                pageResult.getCurrent() > 0 ? pageResult.getCurrent() : pageNumber,
+                pageResult.getSize() > 0 ? pageResult.getSize() : pageSize
+        );
+    }
+
+    public PageResult<ItemDTO> search(User currentUser, ItemSearchRequest request) {
+        int pageNumber = normalizePage(request.getPage());
+        int pageSize = normalizeSize(request.getSize());
+        validatePriceRange(request.getMinPrice(), request.getMaxPrice());
+
+        String sort = normalizeSort(request.getSort());
+        String keyword = escapeLike(trimToNull(request.getKeyword()));
+        String condition = trimToNull(request.getCondition());
+        Long currentCampusId = currentUser == null ? null : currentUser.getCampusId();
+
+        Page<Item> pageRequest = new Page<>(pageNumber, pageSize);
+        Page<Item> pageResult = itemMapper.searchOnSale(
+                pageRequest,
+                keyword,
+                request.getCategoryId(),
+                request.getCampusId(),
+                request.getMinPrice(),
+                request.getMaxPrice(),
+                condition,
+                currentCampusId,
+                sort
+        );
+
+        if (pageResult == null) {
+            return PageResult.of(List.of(), 0, pageNumber, pageSize);
+        }
+        List<Item> safeRecords = pageResult.getRecords() == null ? List.of() : pageResult.getRecords();
+        List<ItemDTO> dtoRecords = safeRecords.stream().map(this::toDto).toList();
+        return PageResult.of(
+                dtoRecords,
+                pageResult.getTotal(),
+                pageResult.getCurrent() > 0 ? pageResult.getCurrent() : pageNumber,
+                pageResult.getSize() > 0 ? pageResult.getSize() : pageSize
+        );
+    }
+
+    public ItemDetailDTO getDetail(User currentUser, Long id) {
+        Item item = getExistingItem(id);
+        if (!ItemStatus.ON_SALE.equals(item.getStatus()) && !canManage(currentUser, item)) {
+            throw new AuthForbiddenException("该商品当前不可查看");
+        }
+
+        User seller = userMapper.selectById(item.getSellerId());
+        ItemDetailDTO dto = new ItemDetailDTO();
+        fillDto(dto, item);
+        if (seller != null) {
+            dto.setSellerNickname(seller.getNickname());
+            dto.setSellerAuthStatus(seller.getAuthStatus());
+            dto.setSellerCreditScore(seller.getCreditScore());
+        }
+        return dto;
+    }
+
+    private void assertEditable(ItemStatus status) {
+        if (!EDITABLE_STATUSES.contains(status)) {
+            throw new BusinessException(409, "当前商品状态不允许编辑");
+        }
+    }
+
+    private void validateCategory(Long categoryId) {
+        Category category = categoryMapper.selectById(categoryId);
+        if (category == null) {
+            throw new BusinessException(404, "商品分类不存在");
+        }
+        if (!"ENABLED".equalsIgnoreCase(category.getStatus())) {
+            throw new BusinessException(400, "商品分类已停用");
+        }
+    }
+
+    private void validatePrice(BigDecimal price) {
+        if (price == null || price.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(400, "价格必须大于 0");
+        }
+    }
+
+    private void validatePriceRange(BigDecimal minPrice, BigDecimal maxPrice) {
+        if (minPrice != null && minPrice.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(400, "最低价格不能小于 0");
+        }
+        if (maxPrice != null && maxPrice.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(400, "最高价格不能小于 0");
+        }
+        if (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0) {
+            throw new BusinessException(400, "最低价格不能高于最高价格");
+        }
+    }
+
+    private String normalizeRequiredText(String value, String fieldName, int maxLength) {
+        String normalized = trimToNull(value);
+        if (normalized == null) {
+            throw new BusinessException(400, fieldName + "不能为空");
+        }
+        if (normalized.length() > maxLength) {
+            throw new BusinessException(400, fieldName + "不能超过 " + maxLength + " 个字符");
+        }
+        inputSafetyService.assertSafeText(normalized, fieldName);
+        return normalized;
+    }
+
+    private List<String> normalizeImages(List<String> images) {
+        if (images == null || images.isEmpty()) {
+            return List.of();
+        }
+        if (images.size() > MAX_IMAGES) {
+            throw new BusinessException(400, "商品图片不能超过 " + MAX_IMAGES + " 张");
+        }
+
+        List<String> normalized = new ArrayList<>(images.size());
+        for (String image : images) {
+            String value = trimToNull(image);
+            if (value == null) {
+                throw new BusinessException(400, "图片地址不能为空");
+            }
+            if (value.length() > 512) {
+                throw new BusinessException(400, "图片地址不能超过 512 个字符");
+            }
+            if (!value.matches("^https?://.+$")) {
+                throw new BusinessException(400, "图片地址必须为 HTTP 或 HTTPS URL");
+            }
+            normalized.add(value);
+        }
+        return normalized;
+    }
+
+    private String serializeImages(List<String> images) {
+        try {
+            return objectMapper.writeValueAsString(normalizeImages(images));
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Failed to serialize item images", exception);
+        }
+    }
+
+    private List<String> deserializeImages(String imageUrls) {
+        if (imageUrls == null || imageUrls.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonNode node = objectMapper.readTree(imageUrls);
+            if (node.isArray()) {
+                List<String> images = new ArrayList<>();
+                node.forEach(element -> {
+                    if (element.isTextual()) {
+                        images.add(element.asText());
+                    }
+                });
+                return images;
+            }
+            if (node.isTextual()) {
+                return List.of(node.asText());
+            }
+            return List.of(imageUrls);
+        } catch (JsonProcessingException exception) {
+            return List.of(imageUrls);
+        }
+    }
+
+    private Item getExistingItem(Long id) {
+        Item item = itemMapper.selectById(id);
+        if (item == null) {
+            throw new BusinessException(404, "商品不存在");
+        }
+        return item;
+    }
+
+    private Item selectFresh(Long id, Item fallback) {
+        Item item = itemMapper.selectById(id);
+        return item == null ? fallback : item;
+    }
+
+    private void requireAuthenticated(User currentUser) {
+        if (currentUser == null) {
+            throw new UnauthorizedException("请先登录");
+        }
+    }
+
+    private void requireVerified(User currentUser) {
+        requireAuthenticated(currentUser);
+        if (!AuthStatus.VERIFIED.equals(currentUser.getAuthStatus())) {
+            throw new AuthForbiddenException("仅完成校园认证的用户可执行该操作");
+        }
+    }
+
+    private void requireOwner(Item item, User currentUser) {
+        requireAuthenticated(currentUser);
+        if (!Objects.equals(item.getSellerId(), currentUser.getId())) {
+            throw new AuthForbiddenException("仅商品所有者可执行该操作");
+        }
+    }
+
+    private boolean canManage(User currentUser, Item item) {
+        if (currentUser == null) {
+            return false;
+        }
+        return Objects.equals(item.getSellerId(), currentUser.getId())
+                || UserRole.ADMIN.equals(currentUser.getRole());
+    }
+
+    private ItemStatus parseStatus(String status) {
+        String normalized = trimToNull(status);
+        if (normalized == null) {
+            return null;
+        }
+        try {
+            return ItemStatus.valueOf(normalized.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            throw new BusinessException(400, "无效的商品状态");
+        }
+    }
+
+    private String normalizeSort(String sort) {
+        String normalized = trimToNull(sort);
+        if (normalized == null) {
+            return "LATEST";
+        }
+        String value = normalized.replace('-', '_').toLowerCase(Locale.ROOT);
+        return switch (value) {
+            case "latest", "default", "create_time_desc", "newest" -> "LATEST";
+            case "price_asc", "priceasc" -> "PRICE_ASC";
+            case "price_desc", "pricedesc", "price" -> "PRICE_DESC";
+            default -> throw new BusinessException(400, "排序方式仅支持 latest、price_asc、price_desc");
+        };
+    }
+
+    private int normalizePage(Integer page) {
+        if (page == null) {
+            return 1;
+        }
+        if (page < 1) {
+            throw new BusinessException(400, "页码必须大于 0");
+        }
+        return page;
+    }
+
+    private int normalizeSize(Integer size) {
+        if (size == null) {
+            return DEFAULT_PAGE_SIZE;
+        }
+        if (size < 1 || size > MAX_PAGE_SIZE) {
+            throw new BusinessException(400, "每页数量必须在 1 到 " + MAX_PAGE_SIZE + " 之间");
+        }
+        return size;
+    }
+
+    private String escapeLike(String keyword) {
+        if (keyword == null) {
+            return null;
+        }
+        return keyword
+                .replace("!", "!!")
+                .replace("%", "!%")
+                .replace("_", "!_");
+    }
+
+    private String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private ItemDTO toDto(Item item) {
+        ItemDTO dto = new ItemDTO();
+        fillDto(dto, item);
+        return dto;
+    }
+
+    private void fillDto(ItemDTO dto, Item item) {
+        dto.setId(item.getId());
+        dto.setSellerId(item.getSellerId());
+        dto.setCategoryId(item.getCategoryId());
+        dto.setCampusId(item.getCampusId());
+        dto.setTitle(item.getTitle());
+        dto.setDescription(item.getDescription());
+        dto.setCondition(item.getItemCondition());
+        dto.setPrice(item.getPrice());
+        dto.setOriginalPrice(item.getOriginalPrice());
+        dto.setImages(deserializeImages(item.getImageUrls()));
+        dto.setDeliveryMethod(item.getDeliveryMethod());
+        dto.setStatus(item.getStatus());
+        dto.setAuditStatus(item.getAuditStatus());
+        dto.setViewCount(item.getViewCount());
+        dto.setCreatedAt(item.getCreatedAt());
+        dto.setUpdatedAt(item.getUpdatedAt());
+    }
+
+    private Item copyItem(Item source) {
+        Item copy = new Item();
+        copy.setId(source.getId());
+        copy.setSellerId(source.getSellerId());
+        copy.setCategoryId(source.getCategoryId());
+        copy.setCampusId(source.getCampusId());
+        copy.setTitle(source.getTitle());
+        copy.setDescription(source.getDescription());
+        copy.setItemCondition(source.getItemCondition());
+        copy.setPrice(source.getPrice());
+        copy.setOriginalPrice(source.getOriginalPrice());
+        copy.setImageUrls(source.getImageUrls());
+        copy.setDeliveryMethod(source.getDeliveryMethod());
+        copy.setStatus(source.getStatus());
+        copy.setAuditStatus(source.getAuditStatus());
+        copy.setViewCount(source.getViewCount());
+        copy.setCreatedAt(source.getCreatedAt());
+        copy.setUpdatedAt(source.getUpdatedAt());
+        return copy;
+    }
+
+    private void applyUpdate(Item target, Item update) {
+        if (update.getCategoryId() != null) {
+            target.setCategoryId(update.getCategoryId());
+        }
+        if (update.getCampusId() != null) {
+            target.setCampusId(update.getCampusId());
+        }
+        if (update.getTitle() != null) {
+            target.setTitle(update.getTitle());
+        }
+        if (update.getDescription() != null) {
+            target.setDescription(update.getDescription());
+        }
+        if (update.getItemCondition() != null) {
+            target.setItemCondition(update.getItemCondition());
+        }
+        if (update.getPrice() != null) {
+            target.setPrice(update.getPrice());
+        }
+        if (update.getOriginalPrice() != null) {
+            target.setOriginalPrice(update.getOriginalPrice());
+        }
+        if (update.getImageUrls() != null) {
+            target.setImageUrls(update.getImageUrls());
+        }
+        if (update.getDeliveryMethod() != null) {
+            target.setDeliveryMethod(update.getDeliveryMethod());
+        }
     }
 }
